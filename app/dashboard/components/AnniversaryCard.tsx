@@ -1,4 +1,8 @@
-import { Edit2, Trash2, Bell, BellOff, Sparkles, Clock } from 'lucide-react';
+'use client';
+
+import { Edit2, Trash2, Bell, BellOff, Calendar, Clock } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { motionTokens } from '@/lib/motionTokens';
 import { Anniversary } from '../types';
 
 interface AnniversaryCardProps {
@@ -12,7 +16,7 @@ interface AnniversaryCardProps {
 const getAnniversaryLabel = (dateStr: string | Date | null) => {
   if (!dateStr) return null;
   const date = new Date(dateStr);
-  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const month = monthNames[date.getMonth()];
   const day = date.getDate();
 
@@ -34,15 +38,16 @@ const getAnniversaryLabel = (dateStr: string | Date | null) => {
   } else if (diffDays === 1) {
     countdownText = 'Tomorrow';
   } else {
-    countdownText = `In ${diffDays} days`;
+    countdownText = `in ${diffDays}d`;
   }
 
   return {
     dateText: `${month} ${day}`,
-    countdownText: `(${countdownText})`,
-    colorClass: diffDays === 0
-      ? 'text-pink-600 bg-pink-50 border-pink-200 dark:bg-pink-950/20 dark:text-pink-400 dark:border-pink-900/30'
-      : 'text-violet-600 bg-violet-50 border-violet-200 dark:bg-violet-950/20 dark:text-violet-400 dark:border-violet-900/30'
+    countdownText,
+    colorClass:
+      diffDays === 0
+        ? 'text-accent border-accent/40 bg-accent/10 font-semibold'
+        : 'text-muted-foreground border-border bg-card',
   };
 };
 
@@ -54,47 +59,72 @@ export default function AnniversaryCard({
   userRemindersEnabled,
 }: AnniversaryCardProps) {
   const dateInfo = getAnniversaryLabel(anniversary.date);
+  const reduce = useReducedMotion();
 
   return (
-    <div
-      className="group bg-white dark:bg-zinc-900 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4.5 flex items-start justify-between gap-4 transition-all duration-200 shadow-sm hover:shadow-md hover:border-zinc-300 dark:hover:border-zinc-700"
+    <motion.div
+      layout="position"
+      initial={{ opacity: 0, y: reduce ? 0 : 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.98, transition: { duration: motionTokens.duration.fast } }}
+      transition={{
+        duration: motionTokens.duration.fast,
+        ease: motionTokens.easing.smooth,
+      }}
+      className="group relative rounded-md border border-border bg-card p-3 sm:p-3.5 flex items-start gap-3 shadow-xs hover:border-muted-foreground/40 transition-colors"
     >
-      {/* Decorative Sparkles Icon */}
-      <div className="mt-0.5 shrink-0 flex items-center justify-center h-8 w-8 rounded-lg bg-pink-50 dark:bg-pink-950/20 border border-pink-200 dark:border-pink-900/30 text-pink-500">
-        <Sparkles className="h-4.5 w-4.5" />
+      {/* Event Indicator */}
+      <div className="mt-0.5 shrink-0 flex items-center justify-center h-7 w-7 rounded border border-border bg-muted/40 text-accent">
+        <Calendar className="h-3.5 w-3.5" />
       </div>
 
       {/* Content */}
       <div className="flex-1 min-w-0">
-        <h3 className="text-sm font-bold truncate pr-4 text-zinc-900 dark:text-zinc-50 mb-1">
-          {anniversary.name}
-        </h3>
+        <div className="flex items-center gap-2 mb-0.5">
+          <h3 className="text-xs sm:text-sm font-semibold tracking-tight text-foreground truncate">
+            {anniversary.name}
+          </h3>
+          {anniversary.isImportant && (
+            <span className="text-[10px] font-mono px-1 py-0.2 rounded border border-accent/40 text-accent">
+              Priority
+            </span>
+          )}
+        </div>
 
         {anniversary.description && (
-          <p className="text-xs text-zinc-550 dark:text-zinc-400 mb-2.5 leading-relaxed break-words line-clamp-2">
+          <p className="text-xs text-muted-foreground mb-2 leading-relaxed break-words line-clamp-2">
             {anniversary.description}
           </p>
         )}
 
-        {/* Date / Countdown Indicator */}
+        {/* Date / Countdown & Reminder Indicators */}
         {mounted && dateInfo && (
-          <div className="flex items-center flex-nowrap gap-3">
-            <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-medium shrink-0 ${dateInfo.colorClass}`}>
+          <div className="flex items-center flex-wrap gap-2 mt-1">
+            <div
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-mono tabular-nums shrink-0 ${dateInfo.colorClass}`}
+            >
               <Clock className="h-3 w-3" />
               <span>
-                {dateInfo.dateText} <span className="hidden sm:inline">{dateInfo.countdownText}</span>
+                {dateInfo.dateText}{' '}
+                <span className="text-foreground font-semibold">({dateInfo.countdownText})</span>
               </span>
             </div>
 
-            {/* Email reminder status bell */}
+            {/* Email reminder status badge */}
             {anniversary.isImportant && userRemindersEnabled ? (
-              <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-pink-200 dark:border-pink-900/30 bg-pink-50/50 dark:bg-pink-950/10 text-[9px] font-semibold text-pink-600 dark:text-pink-400 shrink-0" title={`Reminder set at ${anniversary.reminderTime}`}>
-                <Bell className="h-2.5 w-2.5" />
+              <div
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border text-[11px] font-mono text-muted-foreground shrink-0"
+                title={`Reminder set at ${anniversary.reminderTime}`}
+              >
+                <Bell className="h-3 w-3 text-accent" />
                 <span>{anniversary.reminderTime}</span>
               </div>
             ) : (
-              <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-900/10 text-[9px] font-semibold text-zinc-400 shrink-0" title={anniversary.isImportant ? "Reminders disabled globally" : "Reminders muted for this event"}>
-                <BellOff className="h-2.5 w-2.5" />
+              <div
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border text-[11px] font-mono text-muted-foreground/60 shrink-0"
+                title={anniversary.isImportant ? 'Reminders disabled globally' : 'Reminders muted for this event'}
+              >
+                <BellOff className="h-3 w-3" />
                 <span>Muted</span>
               </div>
             )}
@@ -103,22 +133,24 @@ export default function AnniversaryCard({
       </div>
 
       {/* Actions */}
-      <div className="flex items-center gap-1 transition-opacity">
+      <div className="flex items-center gap-0.5 shrink-0 opacity-80 sm:opacity-0 group-hover:opacity-100 transition-opacity">
         <button
+          type="button"
           onClick={() => onEdit(anniversary)}
-          className="p-2 rounded-xl text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all"
+          className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
           title="Edit date"
         >
           <Edit2 className="h-3.5 w-3.5" />
         </button>
         <button
+          type="button"
           onClick={() => onDelete(anniversary.id)}
-          className="p-2 rounded-xl text-zinc-400 hover:text-rose-650 dark:hover:text-rose-455 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all"
+          className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
           title="Delete date"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </div>
-    </div>
+    </motion.div>
   );
 }

@@ -2,6 +2,7 @@ import { getSessionUser } from '@/lib/dal';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import DashboardClient from './DashboardClient';
+import { List } from './types';
 
 export default async function DashboardPage() {
   const user = await getSessionUser();
@@ -39,5 +40,5 @@ export default async function DashboardPage() {
     orderBy: { createdAt: 'asc' },
   });
 
-  return <DashboardClient user={user} initialLists={initialLists as any} />;
+  return <DashboardClient user={user} initialLists={initialLists as unknown as List[]} />;
 }

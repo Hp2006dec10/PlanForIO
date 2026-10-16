@@ -1,4 +1,8 @@
+'use client';
+
 import { Search, ArrowUpDown } from 'lucide-react';
+import { motion } from 'motion/react';
+import { motionTokens } from '@/lib/motionTokens';
 
 interface AnniversaryFiltersProps {
   searchQuery: string;
@@ -18,48 +22,53 @@ export default function AnniversaryFilters({
   setSortOrder,
 }: AnniversaryFiltersProps) {
   return (
-    <div className="flex flex-col gap-4 bg-white dark:bg-zinc-900 p-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-sm">
-      {/* Mobile/Desktop Search Input */}
-      <div className="relative w-full">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-405" />
+    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 p-2 bg-card rounded-md border border-border shadow-xs">
+      {/* Mobile Search Input */}
+      <div className="sm:hidden relative w-full">
+        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
         <input
           type="text"
           placeholder="Search special dates..."
           value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
-          className="w-full bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl py-2 pl-9 pr-4 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-550 focus:bg-white placeholder-zinc-450"
+          onChange={(e) => setSearchQuery(e.target.value)}
+          className="w-full bg-background border border-border rounded py-1 pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent font-sans"
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        {/* Left: Event Type Info */}
-        <div className="text-xs text-zinc-450 dark:text-zinc-500 italic">
-          Annual events & birthdays
-        </div>
+      {/* Info indicator */}
+      <div className="flex items-center gap-2 px-1 text-xs font-mono text-muted-foreground">
+        <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+        <span>Celebrations, milestones & recurring dates</span>
+      </div>
 
-        {/* Right: Sorting */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[10px] font-bold text-zinc-450 dark:text-zinc-500 uppercase tracking-wider">Sort by:</span>
-            <select
-              value={sortBy}
-              onChange={e => setSortBy(e.target.value)}
-              className="bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-indigo-550 cursor-pointer"
-            >
-              <option value="nextOccurrence">Days Remaining</option>
-              <option value="date">Calendar Date</option>
-              <option value="name">Name</option>
-            </select>
-          </div>
+      {/* Sorting Control */}
+      <div className="flex items-center gap-1.5 self-end sm:self-auto bg-background px-2 py-1 rounded border border-border text-xs font-mono">
+        <span className="text-[10px] uppercase text-muted-foreground">
+          Sort:
+        </span>
+        <select
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value)}
+          className="bg-transparent border-none text-xs text-foreground focus:outline-none cursor-pointer pr-1 font-sans [&>option]:bg-card [&>option]:text-foreground dark:[&>option]:bg-zinc-900 dark:[&>option]:text-zinc-100"
+        >
+          <option value="nextOccurrence" className="bg-card text-foreground dark:bg-zinc-900 dark:text-zinc-100">Days Remaining</option>
+          <option value="date" className="bg-card text-foreground dark:bg-zinc-900 dark:text-zinc-100">Calendar Date</option>
+          <option value="name" className="bg-card text-foreground dark:bg-zinc-900 dark:text-zinc-100">Name</option>
+        </select>
 
-          <button
-            onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
-            className="p-2 border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded-lg text-zinc-500"
-            title={sortOrder === 'asc' ? 'Sort Ascending' : 'Sort Descending'}
+        <button
+          type="button"
+          onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
+          className="p-0.5 rounded text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+          title={sortOrder === 'asc' ? 'Ascending (Click for Descending)' : 'Descending (Click for Ascending)'}
+        >
+          <motion.div
+            animate={{ rotate: sortOrder === 'asc' ? 0 : 180 }}
+            transition={{ duration: motionTokens.duration.fast }}
           >
-            <ArrowUpDown className="h-3.5 w-3.5" />
-          </button>
-        </div>
+            <ArrowUpDown className="h-3 w-3" />
+          </motion.div>
+        </button>
       </div>
     </div>
   );

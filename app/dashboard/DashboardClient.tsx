@@ -1,7 +1,11 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
-import { Folder, Plus, AlertCircle, CheckCircle2, Search, Menu, Calendar } from 'lucide-react';
+import { useState, useMemo, useSyncExternalStore } from 'react';
+import {
+  Folder, Plus, AlertCircle, CheckCircle2, Search, Menu, Calendar, X,
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { motionTokens } from '@/lib/motionTokens';
 import Sidebar from './components/Sidebar';
 import TaskCard from './components/TaskCard';
 import TaskFilters from './components/TaskFilters';
@@ -15,6 +19,8 @@ interface DashboardClientProps {
   user: UserInfo;
   initialLists: List[];
 }
+
+const emptySubscribe = () => () => {};
 
 export default function DashboardClient({ user, initialLists }: DashboardClientProps) {
   const [lists, setLists] = useState<List[]>(initialLists);
@@ -70,13 +76,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [mounted, setMounted] = useState(false);
-
-  // Enforce Light Mode on Mount
-  useEffect(() => {
-    setMounted(true);
-    document.documentElement.classList.remove('dark');
-  }, []);
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
   // Find currently active list
   const activeList = useMemo(() => {
@@ -424,20 +424,20 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
         return sortOrder === 'asc' ? dateA - dateB : dateB - dateA;
       }
 
-      let valA: any = a[sortBy as keyof Task];
-      let valB: any = b[sortBy as keyof Task];
-
       if (sortBy === 'priority') {
-        const priorityWeight = { high: 3, medium: 2, low: 1 };
-        valA = priorityWeight[a.priority as 'low' | 'medium' | 'high'] || 0;
-        valB = priorityWeight[b.priority as 'low' | 'medium' | 'high'] || 0;
-      } else {
-        valA = String(valA || '').toLowerCase();
-        valB = String(valB || '').toLowerCase();
+        const priorityWeight: Record<'low' | 'medium' | 'high', number> = { high: 3, medium: 2, low: 1 };
+        const weightA = priorityWeight[a.priority as 'low' | "medium" | "high"] || 0;
+        const weightB = priorityWeight[b.priority as 'low' | "medium" | "high"] || 0;
+        return sortOrder === 'asc' ? weightA - weightB : weightB - weightA;
       }
 
-      if (valA < valB) return sortOrder === 'asc' ? -1 : 1;
-      if (valA > valB) return sortOrder === 'asc' ? 1 : -1;
+      const rawA = a[sortBy as keyof Task];
+      const rawB = b[sortBy as keyof Task];
+      const strA = String(rawA ?? '').toLowerCase();
+      const strB = String(rawB ?? '').toLowerCase();
+
+      if (strA < strB) return sortOrder === 'asc' ? -1 : 1;
+      if (strA > strB) return sortOrder === 'asc' ? 1 : -1;
       return 0;
     });
 
@@ -509,10 +509,20 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     };
   }, [activeList]);
 
+  const highPriorityTasksCount = useMemo(() => {
+    if (!activeList || activeList.type === 'anniversary') return 0;
+    return activeList.tasks.filter(t => t.priority === 'high' && t.status !== 'completed').length;
+  }, [activeList]);
+
+  const completionPercentage = useMemo(() => {
+    if (!activeTasksCount.total) return 0;
+    return Math.round((activeTasksCount.completed / activeTasksCount.total) * 100);
+  }, [activeTasksCount]);
+
   const isAnniversaryActive = activeList?.type === 'anniversary';
 
   return (
-    <div className="h-[100dvh] bg-zinc-50 dark:bg-zinc-950 font-sans text-zinc-900 dark:text-zinc-100 flex flex-col md:flex-row antialiased transition-colors duration-300">
+    <div className="fixed inset-0 overflow-hidden bg-background font-sans text-foreground flex flex-col md:flex-row antialiased">
       <Sidebar
         user={currentUser}
         lists={lists}
@@ -530,193 +540,290 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       />
 
       {/* Main Workspace Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-background">
         {/* Top Navbar */}
-        <header className="h-16 shrink-0 border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/70 backdrop-blur-md sticky top-0 z-10 px-6 flex items-center justify-between">
-          <div className="flex items-center gap-4 flex-1">
+        <header className="h-12 shrink-0 border-b border-border bg-card/80 backdrop-blur-md sticky top-0 z-20 px-4 sm:px-6 flex items-center justify-between">
+          <div className="flex items-center gap-3 flex-1">
             <button
+              type="button"
               onClick={() => setSidebarOpen(true)}
-              className="md:hidden p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500"
+              className="md:hidden p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              aria-label="Open sidebar"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4 w-4" />
             </button>
 
-            {/* Search Bar */}
+            {/* Quick Search */}
             {activeListId && (
-              <div className="relative max-w-xl w-full hidden sm:block">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400" />
+              <div className="relative max-w-sm w-full hidden sm:block">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                 <input
                   type="text"
                   placeholder={isAnniversaryActive ? "Search special dates..." : "Search tasks..."}
                   value={isAnniversaryActive ? anniversarySearchQuery : searchQuery}
                   onChange={e => isAnniversaryActive ? setAnniversarySearchQuery(e.target.value) : setSearchQuery(e.target.value)}
-                  className="w-full bg-zinc-100 dark:bg-zinc-800/60 border border-transparent focus:border-indigo-500 rounded-xl py-1.5 pl-9 pr-4 text-xs focus:bg-white dark:focus:bg-zinc-800 focus:outline-none transition-all placeholder-zinc-450"
+                  className="w-full bg-background border border-border rounded py-1 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-colors font-sans"
                 />
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                  <kbd className="text-[10px] font-mono text-muted-foreground border border-border rounded px-1">
+                    /
+                  </kbd>
+                </div>
               </div>
             )}
+          </div>
+
+          {/* Right Status */}
+          <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono tabular-nums text-muted-foreground px-2 py-1 rounded border border-border bg-card">
+              <Calendar className="h-3 w-3 text-accent" />
+              <span>
+                {mounted ? new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date()) : ''}
+              </span>
+            </div>
           </div>
         </header>
 
         {/* Workspace Content */}
-        <main className="flex-1 overflow-y-auto p-6 md:p-10">
-          {errorMessage && (
-            <div className="mb-6 p-4 rounded-xl bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/30 text-rose-700 dark:text-rose-455 text-sm flex items-center gap-2">
-              <AlertCircle className="h-5 w-5 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
+        <main className="flex-1 overflow-y-auto min-h-0 p-4 sm:p-6 max-w-5xl mx-auto w-full">
+          <AnimatePresence>
+            {errorMessage && (
+              <motion.div
+                initial={{ opacity: 0, y: -4, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: 'auto' }}
+                exit={{ opacity: 0, y: -4, height: 0 }}
+                transition={{ duration: motionTokens.duration.fast }}
+                className="mb-4 p-2.5 rounded border border-destructive/40 bg-destructive/10 text-destructive text-xs flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{errorMessage}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setErrorMessage('')}
+                  className="hover:opacity-80 p-0.5 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {!activeList ? (
             /* Empty State: No active list selected */
-            <div className="h-[70vh] flex flex-col justify-center items-center text-center max-w-sm mx-auto">
-              <div className="h-16 w-16 rounded-3xl bg-gradient-to-tr from-violet-600/10 to-indigo-600/10 dark:from-indigo-950/40 border border-indigo-200 dark:border-indigo-900/30 text-indigo-655 flex items-center justify-center mb-6 shadow-inner">
-                <Folder className="h-7 w-7" />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: motionTokens.duration.normal, ease: motionTokens.easing.smooth }}
+              className="py-16 flex flex-col justify-center items-center text-center max-w-sm mx-auto px-4"
+            >
+              <div className="h-8 w-8 rounded border border-border bg-muted flex items-center justify-center mb-3 text-muted-foreground">
+                <Folder className="h-4 w-4" />
               </div>
-              <h2 className="text-xl font-bold tracking-tight mb-2">Welcome to TaskFlow</h2>
-              <p className="text-sm text-zinc-500 mb-6">
-                Create a new list in the sidebar or select an existing one to begin organizing your workflow.
+              <h2 className="text-base font-semibold tracking-tight mb-1 text-foreground">
+                No collection selected
+              </h2>
+              <p className="text-xs text-muted-foreground mb-4 leading-relaxed">
+                Select a collection in the sidebar or create a new one to organize tasks.
               </p>
               <button
+                type="button"
                 onClick={() => setIsCreatingList(true)}
-                className="inline-flex items-center gap-2 py-2.5 px-5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-sm font-semibold text-white hover:from-violet-500 hover:to-indigo-500 shadow-md shadow-indigo-600/10 transition-all cursor-pointer"
+                className="inline-flex items-center gap-1.5 py-1 px-3 rounded bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity cursor-pointer pressable"
               >
-                <Plus className="h-4 w-4" />
-                Create a List
+                <Plus className="h-3.5 w-3.5" />
+                Create Collection
               </button>
-            </div>
+            </motion.div>
           ) : (
-            /* Active list dashboard */
-            <div className="space-y-8 max-w-6xl mx-auto">
-              {/* List Header & Stats */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-zinc-200 dark:border-zinc-800">
-                <div>
-                  <div className="flex items-center gap-3">
+            /* Active List Workspace */
+            <div className="max-w-4xl mx-auto space-y-4 min-w-0">
+                {/* List Header, Title & Productivity Progress */}
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-3 border-b border-border">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <div className="h-6 w-6 rounded border border-border bg-muted/40 flex items-center justify-center text-accent">
+                        {isAnniversaryActive ? (
+                          <Calendar className="h-3.5 w-3.5" />
+                        ) : (
+                          <Folder className="h-3.5 w-3.5" />
+                        )}
+                      </div>
+                      <div>
+                        <h1 className="text-base sm:text-lg font-semibold tracking-tight text-foreground">
+                          {activeList.name}
+                        </h1>
+                      </div>
+                    </div>
+
                     {isAnniversaryActive ? (
-                      <Calendar className="h-7 w-7 text-pink-500 shrink-0" />
+                      <p className="text-xs font-mono text-muted-foreground mt-1 tabular-nums">
+                        {(activeList.anniversaries || []).length} dates tracked
+                      </p>
                     ) : (
-                      <Folder className="h-7 w-7 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <div className="mt-1">
+                        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-muted-foreground">
+                          <span className="text-foreground font-semibold">{activeTasksCount.total} total</span>
+                          <span>·</span>
+                          <span className="text-emerald-500 font-semibold">{activeTasksCount.completed} done</span>
+                          <span>·</span>
+                          <span>{activeTasksCount.pending} remaining</span>
+                          {highPriorityTasksCount > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="text-amber-500 font-semibold">{highPriorityTasksCount} urgent</span>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Productivity Progress Bar */}
+                        {activeTasksCount.total > 0 && (
+                          <div className="flex items-center gap-2 mt-1.5 max-w-xs">
+                            <div className="h-1.5 flex-1 bg-muted rounded-full overflow-hidden border border-border">
+                              <motion.div
+                                initial={{ width: 0 }}
+                                animate={{
+                                  width: `${completionPercentage}%`,
+                                }}
+                                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                                className="h-full bg-accent rounded-full"
+                              />
+                            </div>
+                            <span className="text-[11px] tabular-nums font-mono text-muted-foreground">
+                              {completionPercentage}%
+                            </span>
+                          </div>
+                        )}
+                      </div>
                     )}
-                    <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">
-                      {activeList.name}
-                    </h1>
                   </div>
-                  <div className="flex items-center gap-3 mt-2 text-xs text-zinc-500">
+
+                  {/* Primary Action Button */}
+                  <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
                     {isAnniversaryActive ? (
-                      <span>{(activeList.anniversaries || []).length} special dates stored</span>
+                      <button
+                        type="button"
+                        onClick={handleOpenCreateAnniversary}
+                        className="inline-flex items-center gap-1.5 py-1 px-3 rounded bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity cursor-pointer pressable"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Date
+                      </button>
                     ) : (
-                      <>
-                        <span>{activeTasksCount.total} tasks total</span>
-                        <span className="h-1 w-1 rounded-full bg-zinc-305" />
-                        <span>{activeTasksCount.completed} completed</span>
-                        <span className="h-1 w-1 rounded-full bg-zinc-305" />
-                        <span>{activeTasksCount.pending} pending</span>
-                      </>
+                      <button
+                        type="button"
+                        onClick={handleOpenCreateTask}
+                        className="inline-flex items-center gap-1.5 py-1 px-3 rounded bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity cursor-pointer pressable"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        New Task
+                      </button>
                     )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3">
-                  {isAnniversaryActive ? (
-                    <button
-                      onClick={handleOpenCreateAnniversary}
-                      className="inline-flex items-center gap-2 py-2.5 px-4.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-500 text-xs font-bold text-white hover:from-violet-600 hover:to-indigo-600 shadow-md shadow-indigo-600/10 transition-all cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Add Date
-                    </button>
-                  ) : (
-                    <button
-                      onClick={handleOpenCreateTask}
-                      className="inline-flex items-center gap-2 py-2.5 px-4.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-xs font-bold text-white hover:from-violet-500 hover:to-indigo-500 shadow-md shadow-indigo-600/10 transition-all cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Add Task
-                    </button>
-                  )}
-                </div>
-              </div>
+                {isAnniversaryActive ? (
+                  <>
+                    {/* Filtering, Sorting for Anniversary */}
+                    <AnniversaryFilters
+                      searchQuery={anniversarySearchQuery}
+                      setSearchQuery={setAnniversarySearchQuery}
+                      sortBy={anniversarySortBy}
+                      setSortBy={setAnniversarySortBy}
+                      sortOrder={anniversarySortOrder}
+                      setSortOrder={setAnniversarySortOrder}
+                    />
 
-              {isAnniversaryActive ? (
-                <>
-                  {/* Filtering, Sorting for Anniversary */}
-                  <AnniversaryFilters
-                    searchQuery={anniversarySearchQuery}
-                    setSearchQuery={setAnniversarySearchQuery}
-                    sortBy={anniversarySortBy}
-                    setSortBy={setAnniversarySortBy}
-                    sortOrder={anniversarySortOrder}
-                    setSortOrder={setAnniversarySortOrder}
-                  />
-
-                  {/* Anniversary List */}
-                  {filteredAndSortedAnniversaries.length === 0 ? (
-                    <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-850 p-12 text-center shadow-sm">
-                      <div className="h-12 w-12 rounded-full bg-zinc-50 dark:bg-zinc-800/40 text-zinc-400 flex items-center justify-center mx-auto mb-4">
-                        <Calendar className="h-6 w-6" />
+                    {/* Anniversary List */}
+                    {filteredAndSortedAnniversaries.length === 0 ? (
+                      <div className="bg-card rounded-md border border-border p-8 text-center shadow-xs">
+                        <div className="h-7 w-7 rounded border border-border bg-muted flex items-center justify-center mx-auto mb-2 text-muted-foreground">
+                          <Calendar className="h-3.5 w-3.5" />
+                        </div>
+                        <h3 className="text-xs font-semibold mb-1 text-foreground">No celebration dates found</h3>
+                        <p className="text-xs text-muted-foreground max-w-xs mx-auto mb-3 leading-relaxed">
+                          Add birthdays, anniversaries, or annual events to keep track of reminders.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleOpenCreateAnniversary}
+                          className="inline-flex items-center gap-1.5 py-1 px-3 rounded border border-border bg-card hover:bg-muted text-xs font-medium text-foreground transition-colors cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add Date
+                        </button>
                       </div>
-                      <h3 className="text-base font-bold mb-1">No special dates found</h3>
-                      <p className="text-xs text-zinc-500 max-w-xs mx-auto">
-                        Add a new birthday, anniversary, or annual event to get started!
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3.5">
-                      {filteredAndSortedAnniversaries.map(anniversary => (
-                        <AnniversaryCard
-                          key={anniversary.id}
-                          anniversary={anniversary}
-                          onEdit={handleOpenEditAnniversary}
-                          onDelete={handleDeleteAnniversary}
-                          mounted={mounted}
-                          userRemindersEnabled={currentUser.emailRemindersEnabled}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  {/* Filtering, Sorting for Tasks */}
-                  <TaskFilters
-                    searchQuery={searchQuery}
-                    setSearchQuery={setSearchQuery}
-                    statusFilter={statusFilter}
-                    setStatusFilter={setStatusFilter}
-                    priorityFilter={priorityFilter}
-                    setPriorityFilter={setPriorityFilter}
-                    sortBy={sortBy}
-                    setSortBy={setSortBy}
-                    sortOrder={sortOrder}
-                    setSortOrder={setSortOrder}
-                  />
-
-                  {/* Tasks List */}
-                  {filteredAndSortedTasks.length === 0 ? (
-                    <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-850 p-12 text-center shadow-sm">
-                      <div className="h-12 w-12 rounded-full bg-zinc-50 dark:bg-zinc-800/40 text-zinc-400 flex items-center justify-center mx-auto mb-4">
-                        <CheckCircle2 className="h-6 w-6" />
+                    ) : (
+                      <div className="space-y-1.5">
+                        <AnimatePresence mode="popLayout" initial={false}>
+                          {filteredAndSortedAnniversaries.map(anniversary => (
+                            <AnniversaryCard
+                              key={anniversary.id}
+                              anniversary={anniversary}
+                              onEdit={handleOpenEditAnniversary}
+                              onDelete={handleDeleteAnniversary}
+                              mounted={mounted}
+                              userRemindersEnabled={currentUser.emailRemindersEnabled}
+                            />
+                          ))}
+                        </AnimatePresence>
                       </div>
-                      <h3 className="text-base font-bold mb-1">No tasks found</h3>
-                      <p className="text-xs text-zinc-500 max-w-xs mx-auto">
-                        Try adjusting your filters, searching for something else, or add a new task to get started!
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3.5">
-                      {filteredAndSortedTasks.map(task => (
-                        <TaskCard
-                          key={task.id}
-                          task={task}
-                          onToggleStatus={handleToggleTaskStatus}
-                          onEdit={handleOpenEditTask}
-                          onDelete={handleDeleteTask}
-                          mounted={mounted}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {/* Filtering, Sorting for Tasks */}
+                    <TaskFilters
+                      searchQuery={searchQuery}
+                      setSearchQuery={setSearchQuery}
+                      statusFilter={statusFilter}
+                      setStatusFilter={setStatusFilter}
+                      priorityFilter={priorityFilter}
+                      setPriorityFilter={setPriorityFilter}
+                      sortBy={sortBy}
+                      setSortBy={setSortBy}
+                      sortOrder={sortOrder}
+                      setSortOrder={setSortOrder}
+                    />
+
+                    {/* Tasks List */}
+                    {filteredAndSortedTasks.length === 0 ? (
+                      <div className="bg-card rounded-md border border-border p-8 text-center shadow-xs">
+                        <div className="h-7 w-7 rounded border border-border bg-muted flex items-center justify-center mx-auto mb-2 text-muted-foreground">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        </div>
+                        <h3 className="text-xs font-semibold mb-1 text-foreground">All tasks complete</h3>
+                        <p className="text-xs text-muted-foreground max-w-xs mx-auto mb-3 leading-relaxed">
+                          No tasks match the active filters. Create a new task to stay productive.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleOpenCreateTask}
+                          className="inline-flex items-center gap-1.5 py-1 px-3 rounded border border-border bg-card hover:bg-muted text-xs font-medium text-foreground transition-colors cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          New Task
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <AnimatePresence mode="popLayout" initial={false}>
+                          {filteredAndSortedTasks.map(task => (
+                            <TaskCard
+                              key={task.id}
+                              task={task}
+                              onToggleStatus={handleToggleTaskStatus}
+                              onEdit={handleOpenEditTask}
+                              onDelete={handleDeleteTask}
+                              mounted={mounted}
+                            />
+                          ))}
+                        </AnimatePresence>
+                      </div>
+                    )}
+                  </>
+                )}
             </div>
           )}
         </main>

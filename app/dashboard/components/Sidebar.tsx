@@ -1,8 +1,12 @@
+'use client';
+
 import { useState } from 'react';
 import {
-  Folder, FolderPlus, Edit2, Trash2, LogOut, User, X, Check, Calendar
+  Folder, Edit2, Trash2, LogOut, X, Check, Calendar, Plus, Sun, Moon, Bell, BellOff
 } from 'lucide-react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { logoutAction } from '@/app/actions/logout';
+import { motionTokens } from '@/lib/motionTokens';
 import { List, UserInfo } from '../types';
 
 interface SidebarProps {
@@ -39,6 +43,23 @@ export default function Sidebar({
   const [newListName, setNewListName] = useState('');
   const [editingListId, setEditingListId] = useState<string | null>(null);
   const [editListName, setEditListName] = useState('');
+  const reduce = useReducedMotion();
+  const [isDark, setIsDark] = useState(() => {
+    if (typeof document !== 'undefined') {
+      return document.documentElement.classList.contains('dark');
+    }
+    return true;
+  });
+
+  const toggleTheme = () => {
+    if (isDark) {
+      document.documentElement.classList.remove('dark');
+      setIsDark(false);
+    } else {
+      document.documentElement.classList.add('dark');
+      setIsDark(true);
+    }
+  };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,195 +81,257 @@ export default function Sidebar({
     }
   };
 
-  return (
-    <aside className={`
-      ${sidebarOpen ? 'flex' : 'hidden md:flex'}
-      fixed inset-0 z-30 md:static w-full md:w-72 bg-white dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-800 flex-col shrink-0 shadow-lg md:shadow-none transition-all duration-300
-    `}>
-      {/* Sidebar Header */}
-      <div className="h-16 border-b border-zinc-150 dark:border-zinc-800 px-6 flex items-center justify-between">
+  const regularLists = lists.filter(l => l.type !== 'anniversary');
+  const anniversaryLists = lists.filter(l => l.type === 'anniversary');
+
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-card border-r border-border select-none text-foreground font-sans">
+      {/* Brand Header */}
+      <div className="h-12 px-4 border-b border-border flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5">
-          <img src="/icon.png" alt="TaskFlow Logo" className="h-9 w-9 rounded-lg object-cover shadow-md shadow-indigo-600/10" />
-          <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-zinc-900 to-zinc-700 dark:from-zinc-50 dark:to-zinc-300 bg-clip-text text-transparent">
-            TaskFlow
-          </span>
-        </div>
-
-        <button
-          onClick={() => setSidebarOpen(false)}
-          className="md:hidden p-1.5 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-        >
-          <X className="h-5 w-5" />
-        </button>
-      </div>
-
-      {/* User Info (Sidebar) */}
-      <div className="px-6 py-4 border-b border-zinc-150 dark:border-zinc-850 bg-zinc-50/50 dark:bg-zinc-900/50 flex flex-col gap-2">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-full bg-gradient-to-tr from-violet-500/10 to-indigo-500/10 border border-indigo-200 dark:border-indigo-850 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-            <User className="h-5 w-5" />
+          <div className="flex items-center justify-center h-6 w-6 rounded bg-primary text-primary-foreground font-mono font-bold text-xs">
+            TF
           </div>
-          <div className="overflow-hidden">
-            <h4 className="text-sm font-semibold truncate">{user.name}</h4>
-            <p className="text-xs text-zinc-550 dark:text-zinc-450 truncate">{user.email}</p>
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-semibold tracking-tight text-foreground">
+              TaskFlow
+            </span>
+            <span className="text-[10px] font-mono text-muted-foreground border border-border px-1 rounded">
+              v1.0
+            </span>
           </div>
         </div>
 
-        {/* Global email reminders toggle */}
-        <div className="flex items-center gap-2 mt-1.5 px-0.5">
-          <input
-            type="checkbox"
-            id="emailRemindersToggle"
-            checked={user.emailRemindersEnabled}
-            onChange={(e) => onToggleUserReminders(e.target.checked)}
-            className="rounded border-zinc-300 dark:border-zinc-700 text-indigo-600 focus:ring-indigo-500 h-3.5 w-3.5 cursor-pointer"
-          />
-          <label htmlFor="emailRemindersToggle" className="text-[10px] font-bold text-zinc-500 dark:text-zinc-450 cursor-pointer select-none uppercase tracking-wider">
-            Email Reminders
-          </label>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+            title={isDark ? "Switch to light theme" : "Switch to dark theme"}
+            aria-label="Toggle theme"
+          >
+            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="md:hidden p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+            aria-label="Close sidebar"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       </div>
 
-      {/* Lists Container */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 space-y-6">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between px-2 text-xs font-bold text-zinc-450 dark:text-zinc-500 uppercase tracking-wider">
-            <span>My Lists</span>
+      {/* Lists Navigation */}
+      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+        {/* Special Dates Section */}
+        {anniversaryLists.length > 0 && (
+          <div className="space-y-1">
+            <div className="px-2 py-1 text-[11px] font-mono text-muted-foreground uppercase tracking-wider">
+              Special Dates
+            </div>
+            {anniversaryLists.map(list => {
+              const isActive = list.id === activeListId;
+              const count = list.anniversaries?.length || 0;
+
+              return (
+                <button
+                  key={list.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveListId(list.id);
+                    setSidebarOpen(false);
+                  }}
+                  className={`
+                    relative w-full flex items-center justify-between rounded px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer group
+                    ${isActive
+                      ? 'bg-muted text-foreground font-semibold'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'}
+                  `}
+                >
+                  {isActive && (
+                    <motion.div
+                      layoutId="activeListIndicator"
+                      transition={{ duration: motionTokens.duration.fast, ease: motionTokens.easing.smooth }}
+                      className="absolute left-0 top-1 bottom-1 w-0.5 bg-accent rounded-full"
+                    />
+                  )}
+
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Calendar className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-accent' : 'text-muted-foreground'}`} />
+                    <span className="truncate">{list.name}</span>
+                  </div>
+
+                  {count > 0 && (
+                    <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded border border-border text-muted-foreground">
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Regular Tasks Lists Section */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between px-2 py-1 text-[11px] font-mono text-muted-foreground uppercase tracking-wider">
+            <span>Collections</span>
             <button
+              type="button"
               onClick={() => setIsCreatingList(true)}
-              className="p-1 rounded-md hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-              title="Create New List"
+              className="p-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              title="New Collection"
             >
-              <FolderPlus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {/* List Create Inline Input */}
-          {isCreatingList && (
-            <form onSubmit={handleCreateSubmit} className="flex items-center gap-2 p-1.5 rounded-lg border border-indigo-200 bg-indigo-50/30 dark:border-indigo-900/30 dark:bg-indigo-950/10">
-              <Folder className="h-4 w-4 text-indigo-500 shrink-0" />
-              <input
-                type="text"
-                required
-                autoFocus
-                placeholder="List name..."
-                value={newListName}
-                onChange={e => setNewListName(e.target.value)}
-                className="bg-transparent border-none outline-none text-xs w-full py-0.5 px-1 focus:ring-0 placeholder-zinc-405"
-              />
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="p-1 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/20 rounded"
+          {/* Inline List Creation */}
+          <AnimatePresence>
+            {isCreatingList && (
+              <motion.form
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: motionTokens.duration.fast }}
+                onSubmit={handleCreateSubmit}
+                className="flex items-center gap-1 p-1 rounded border border-border bg-background overflow-hidden mb-1"
               >
-                <Check className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsCreatingList(false)}
-                className="p-1 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </form>
-          )}
+                <Folder className="h-3.5 w-3.5 text-muted-foreground shrink-0 ml-1" />
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="Collection name..."
+                  value={newListName}
+                  onChange={(e) => setNewListName(e.target.value)}
+                  className="bg-transparent border-none outline-none text-xs w-full py-0.5 px-1 text-foreground placeholder:text-muted-foreground font-sans"
+                />
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="p-1 text-emerald-500 hover:bg-muted rounded cursor-pointer"
+                >
+                  <Check className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsCreatingList(false)}
+                  className="p-1 text-muted-foreground hover:bg-muted rounded cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </motion.form>
+            )}
+          </AnimatePresence>
 
-          {/* Lists List */}
-          {lists.length === 0 ? (
-            <p className="text-xs text-zinc-400 px-2 py-4 italic">No lists created yet.</p>
+          {/* List of Task Collections */}
+          {regularLists.length === 0 ? (
+            <p className="text-xs text-muted-foreground font-mono px-2 py-2 italic">No collections yet.</p>
           ) : (
-            <div className="space-y-1">
-              {lists.map(list => {
+            <div className="space-y-0.5">
+              {regularLists.map((list) => {
                 const isActive = list.id === activeListId;
                 const isEditing = list.id === editingListId;
-                const uncompletedCount = list.tasks.filter(t => t.status !== 'completed').length;
-                const isAnniversary = list.type === 'anniversary';
+                const uncompletedCount = list.tasks.filter((t) => t.status !== 'completed').length;
 
                 return (
                   <div
                     key={list.id}
                     className={`
-                      group relative flex items-center justify-between rounded-lg px-3 py-2 text-sm transition-all duration-200
+                      group relative flex items-center justify-between rounded px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer
                       ${isActive
-                        ? 'bg-indigo-550 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-400 font-medium'
-                        : 'hover:bg-zinc-100/70 dark:hover:bg-zinc-800/40 text-zinc-650 dark:text-zinc-400'}
+                        ? 'bg-muted text-foreground font-semibold'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'}
                     `}
                   >
+                    {isActive && (
+                      <motion.div
+                        layoutId="activeListIndicator"
+                        transition={{ duration: motionTokens.duration.fast, ease: motionTokens.easing.smooth }}
+                        className="absolute left-0 top-1 bottom-1 w-0.5 bg-accent rounded-full"
+                      />
+                    )}
+
                     {isEditing ? (
-                      <div className="flex items-center gap-2 w-full">
-                        <Folder className="h-4 w-4 text-zinc-400" />
+                      <div className="flex items-center gap-1 w-full z-10">
+                        <Folder className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                         <input
                           type="text"
                           autoFocus
                           value={editListName}
-                          onChange={e => setEditListName(e.target.value)}
-                          onKeyDown={e => {
+                          onChange={(e) => setEditListName(e.target.value)}
+                          onKeyDown={(e) => {
                             if (e.key === 'Enter') handleRenameSubmit(list.id);
                             if (e.key === 'Escape') setEditingListId(null);
                           }}
-                          className="bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded px-1.5 py-0.5 text-xs w-full focus:outline-none focus:ring-1 focus:ring-indigo-550"
+                          className="bg-background border border-border rounded px-1.5 py-0.5 text-xs w-full focus:outline-none focus:border-accent text-foreground font-sans"
                         />
                         <button
+                          type="button"
                           onClick={() => handleRenameSubmit(list.id)}
-                          className="p-0.5 text-emerald-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded"
+                          className="p-0.5 text-emerald-500 hover:bg-muted rounded"
                         >
-                          <Check className="h-3.5 w-3.5" />
+                          <Check className="h-3 w-3" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => setEditingListId(null)}
-                          className="p-0.5 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded"
+                          className="p-0.5 text-muted-foreground hover:bg-muted rounded"
                         >
-                          <X className="h-3.5 w-3.5" />
+                          <X className="h-3 w-3" />
                         </button>
                       </div>
                     ) : (
                       <>
                         <button
+                          type="button"
                           onClick={() => {
                             setActiveListId(list.id);
-                            setSidebarOpen(false); // Close drawer on mobile
+                            setSidebarOpen(false);
                           }}
-                          className="flex items-center gap-2.5 text-left flex-1 min-w-0"
+                          className="flex items-center gap-2 text-left flex-1 min-w-0 z-10 cursor-pointer"
                         >
-                          {isAnniversary ? (
-                            <Calendar className={`h-4.5 w-4.5 shrink-0 ${isActive ? 'text-pink-600 dark:text-pink-400' : 'text-pink-500'}`} />
-                          ) : (
-                            <Folder className={`h-4.5 w-4.5 shrink-0 ${isActive ? 'text-indigo-600 dark:text-indigo-400' : 'text-zinc-400'}`} />
-                          )}
-                          <span className="truncate pr-8">{list.name}</span>
+                          <Folder
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isActive ? 'text-accent' : 'text-muted-foreground'
+                            }`}
+                          />
+                          <span className="truncate pr-2">{list.name}</span>
                         </button>
 
-                        {/* Task Badge / Controls (hidden for system anniversaries list) */}
-                        {!isAnniversary && (
-                          <div className="absolute right-3 flex items-center gap-1.5">
-                            {uncompletedCount > 0 && !isActive && (
-                              <span className="inline-flex items-center justify-center px-1.5 py-0.5 text-[10px] font-bold bg-zinc-200 dark:bg-zinc-800 text-zinc-750 dark:text-zinc-400 rounded-full shrink-0">
-                                {uncompletedCount}
-                              </span>
-                            )}
+                        <div className="flex items-center gap-1 z-10">
+                          {uncompletedCount > 0 && !isActive && (
+                            <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded border border-border text-muted-foreground">
+                              {uncompletedCount}
+                            </span>
+                          )}
 
-                            {/* Options always visible */}
-                            <div className="flex items-center bg-transparent backdrop-blur-sm pl-2">
-                              <button
-                                onClick={() => {
-                                  setEditingListId(list.id);
-                                  setEditListName(list.name);
-                                }}
-                                className="p-1 rounded text-zinc-450 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-750 transition-colors"
-                                title="Rename"
-                              >
-                                <Edit2 className="h-3 w-3" />
-                              </button>
-                              <button
-                                onClick={() => onDeleteList(list.id)}
-                                className="p-1 rounded text-zinc-450 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-zinc-200 dark:hover:bg-zinc-750 transition-colors"
-                                title="Delete"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            </div>
+                          <div className="flex items-center opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingListId(list.id);
+                                setEditListName(list.name);
+                              }}
+                              className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                              title="Rename"
+                            >
+                              <Edit2 className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteList(list.id)}
+                              className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                              title="Delete"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
                           </div>
-                        )}
+                        </div>
                       </>
                     )}
                   </div>
@@ -259,18 +342,97 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* Sidebar Footer (Sign Out) */}
-      <div className="p-4 border-t border-zinc-150 dark:border-zinc-800">
+      {/* User Profile & Quick Settings */}
+      <div className="p-3 border-t border-border bg-card space-y-2.5 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="h-6 w-6 rounded bg-primary text-primary-foreground flex items-center justify-center font-mono font-bold text-xs shrink-0">
+              {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
+            </div>
+            <div className="min-w-0 overflow-hidden">
+              <p className="text-xs font-semibold text-foreground truncate">{user.name}</p>
+              <p className="text-[11px] font-mono text-muted-foreground truncate">{user.email}</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Minimal Toggle Switch for Email Reminders */}
+        <div className="flex items-center justify-between px-2.5 py-1.5 rounded border border-border bg-background text-xs">
+          <span className="text-xs font-mono text-muted-foreground flex items-center gap-1.5">
+            {user.emailRemindersEnabled ? <Bell className="h-3 w-3 text-accent" /> : <BellOff className="h-3 w-3 text-muted-foreground" />}
+            Email Alerts
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={user.emailRemindersEnabled}
+            onClick={() => onToggleUserReminders(!user.emailRemindersEnabled)}
+            className={`
+              relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border border-transparent transition-colors duration-150 ease-out focus:outline-none
+              ${user.emailRemindersEnabled ? 'bg-accent' : 'bg-muted'}
+            `}
+          >
+            <span
+              className={`
+                pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition duration-150 ease-out
+                ${user.emailRemindersEnabled ? 'translate-x-3' : 'translate-x-0.5'}
+              `}
+            />
+          </button>
+        </div>
+
+        {/* Sign Out Action */}
         <form action={logoutAction}>
           <button
             type="submit"
-            className="flex w-full items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-zinc-200 dark:border-zinc-800 text-sm font-semibold text-zinc-750 dark:text-zinc-350 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/20 dark:hover:text-rose-400 transition-colors cursor-pointer"
+            className="flex w-full items-center justify-center gap-1.5 py-1 px-2 rounded text-xs font-medium text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
           >
-            <LogOut className="h-4 w-4" />
+            <LogOut className="h-3.5 w-3.5" />
             Sign Out
           </button>
         </form>
       </div>
-    </aside>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop Persistent Sidebar */}
+      <aside className="hidden md:flex w-60 shrink-0 h-full">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Drawer */}
+      <AnimatePresence mode="wait">
+        {sidebarOpen && (
+          <div className="md:hidden fixed inset-0 z-50 flex">
+            {/* Backdrop */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: motionTokens.duration.fast }}
+              onClick={() => setSidebarOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs -z-10"
+              aria-hidden="true"
+            />
+
+            {/* Sliding Drawer */}
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{
+                duration: reduce ? 0.1 : motionTokens.duration.normal,
+                ease: motionTokens.easing.smooth,
+              }}
+              className="w-4/5 max-w-xs h-full shadow-lg"
+            >
+              {sidebarContent}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

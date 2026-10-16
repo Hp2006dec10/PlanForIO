@@ -1,5 +1,9 @@
-import { useState, useEffect } from 'react';
-import { X, Loader2 } from 'lucide-react';
+'use client';
+
+import { useState, useEffect, useRef } from 'react';
+import { X, Loader2, Calendar, AlignLeft, Tag } from 'lucide-react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motionTokens } from '@/lib/motionTokens';
 import { Task } from '../types';
 
 interface TaskModalProps {
@@ -16,48 +20,72 @@ interface TaskModalProps {
   isLoading: boolean;
 }
 
-export default function TaskModal({
-  isOpen,
-  onClose,
-  editingTask,
-  onSave,
-  isLoading,
-}: TaskModalProps) {
-  const [modalTaskName, setModalTaskName] = useState('');
-  const [modalTaskDesc, setModalTaskDesc] = useState('');
-  const [modalTaskDueDate, setModalTaskDueDate] = useState('');
-  const [modalTaskPriority, setModalTaskPriority] = useState<'low' | 'medium' | 'high'>('medium');
-  const [modalTaskStatus, setModalTaskStatus] = useState<'pending' | 'in_progress' | 'completed'>('pending');
-
+function useFocusTrap(ref: React.RefObject<HTMLDivElement | null>, active: boolean) {
   useEffect(() => {
-    if (isOpen) {
-      if (editingTask) {
-        setModalTaskName(editingTask.name);
-        setModalTaskDesc(editingTask.description || '');
-        if (editingTask.dueDate) {
-          const date = new Date(editingTask.dueDate);
-          const year = date.getFullYear();
-          const month = String(date.getMonth() + 1).padStart(2, '0');
-          const day = String(date.getDate()).padStart(2, '0');
-          const hours = String(date.getHours()).padStart(2, '0');
-          const minutes = String(date.getMinutes()).padStart(2, '0');
-          setModalTaskDueDate(`${year}-${month}-${day}T${hours}:${minutes}`);
-        } else {
-          setModalTaskDueDate('');
-        }
-        setModalTaskPriority(editingTask.priority as 'low' | 'medium' | 'high');
-        setModalTaskStatus(editingTask.status as 'pending' | 'in_progress' | 'completed');
-      } else {
-        setModalTaskName('');
-        setModalTaskDesc('');
-        setModalTaskDueDate('');
-        setModalTaskPriority('medium');
-        setModalTaskStatus('pending');
+    if (!active || !ref.current) return;
+    const el = ref.current;
+    const focusable = el.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    );
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    function handleKey(e: KeyboardEvent) {
+      if (e.key !== 'Tab') return;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
       }
     }
-  }, [editingTask, isOpen]);
 
-  if (!isOpen) return null;
+    el.addEventListener('keydown', handleKey);
+    first?.focus();
+    return () => el.removeEventListener('keydown', handleKey);
+  }, [active, ref]);
+}
+
+function useScrollLock(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [active]);
+}
+
+function formatDueDateForInput(dueDate: string | Date | null | undefined): string {
+  if (!dueDate) return '';
+  const date = new Date(dueDate);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+interface TaskModalFormProps {
+  editingTask: Task | null;
+  onClose: () => void;
+  onSave: TaskModalProps['onSave'];
+  isLoading: boolean;
+}
+
+function TaskModalForm({ editingTask, onClose, onSave, isLoading }: TaskModalFormProps) {
+  const [modalTaskName, setModalTaskName] = useState(editingTask?.name || '');
+  const [modalTaskDesc, setModalTaskDesc] = useState(editingTask?.description || '');
+  const [modalTaskDueDate, setModalTaskDueDate] = useState(() => formatDueDateForInput(editingTask?.dueDate));
+  const [modalTaskPriority, setModalTaskPriority] = useState<'low' | 'medium' | 'high'>(
+    (editingTask?.priority as 'low' | 'medium' | 'high') || 'medium'
+  );
+  const [modalTaskStatus, setModalTaskStatus] = useState<'pending' | 'in_progress' | 'completed'>(
+    (editingTask?.status as 'pending' | 'in_progress' | 'completed') || 'pending'
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,131 +103,218 @@ export default function TaskModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/45 dark:bg-zinc-950/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white dark:bg-zinc-900 border border-zinc-205 dark:border-zinc-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl animate-slide-up flex flex-col max-h-[90dvh]">
-        {/* Header */}
-        <div className="px-6 py-4.5 border-b border-zinc-150 dark:border-zinc-800 flex items-center justify-between shrink-0">
-          <h2 className="text-lg font-bold">
-            {editingTask ? 'Edit Task' : 'Create Task'}
-          </h2>
-          <button
-            onClick={onClose}
-            className="p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+    <>
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-border flex items-center justify-between shrink-0 bg-muted/40 font-mono text-xs">
+        <span id="task-modal-title" className="font-semibold text-foreground">
+          {editingTask ? 'Edit Task' : 'New Task'}
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
+          aria-label="Close dialog"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
 
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+      {/* Form */}
+      <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1">
+        <div className="p-4 space-y-3.5 overflow-y-auto flex-1 font-sans">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-450 dark:text-zinc-500 mb-1.5">
-              Task Title *
+            <label className="block text-[11px] font-mono uppercase tracking-wider text-muted-foreground mb-1">
+              Title *
             </label>
             <input
               type="text"
               required
               autoFocus
-              placeholder="What needs to be done?"
+              placeholder="Task summary..."
               value={modalTaskName}
-              onChange={e => setModalTaskName(e.target.value)}
-              className="w-full bg-zinc-550 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-550"
+              onChange={(e) => setModalTaskName(e.target.value)}
+              className="w-full bg-background border border-border rounded px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-colors"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-450 dark:text-zinc-500 mb-1.5">
+            <label className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-muted-foreground mb-1">
+              <AlignLeft className="h-3 w-3" />
               Description
             </label>
             <textarea
-              placeholder="Add notes..."
+              placeholder="Technical details, acceptance criteria..."
               value={modalTaskDesc}
-              onChange={e => setModalTaskDesc(e.target.value)}
-              rows={3}
-              className="w-full bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-550 resize-none"
+              onChange={(e) => setModalTaskDesc(e.target.value)}
+              rows={2}
+              className="w-full bg-background border border-border rounded px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-colors resize-none leading-relaxed"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-455 dark:text-zinc-500 mb-1.5">
+              <label className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-muted-foreground mb-1">
+                <Calendar className="h-3 w-3" />
                 Due Date
               </label>
               <input
                 type="datetime-local"
                 value={modalTaskDueDate}
-                onChange={e => setModalTaskDueDate(e.target.value)}
-                className="w-full bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-550 cursor-pointer"
+                onChange={(e) => setModalTaskDueDate(e.target.value)}
+                className="w-full bg-background border border-border rounded px-2.5 py-1 text-xs text-foreground focus:outline-none focus:border-accent cursor-pointer font-mono"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-450 dark:text-zinc-500 mb-1.5">
+              <label className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-muted-foreground mb-1">
+                <Tag className="h-3 w-3" />
                 Priority
               </label>
-              <div className="flex bg-zinc-550 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-1 gap-1">
-                {(['low', 'medium', 'high'] as const).map(p => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setModalTaskPriority(p)}
-                    className={`
-                      flex-1 py-1.5 text-xs font-semibold rounded-lg capitalize transition-all select-none
-                      ${modalTaskPriority === p
-                        ? 'bg-white dark:bg-zinc-750 text-indigo-600 dark:text-indigo-400 shadow-sm border border-zinc-200/50 dark:border-zinc-700/50'
-                        : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'}
-                    `}
-                  >
-                    {p}
-                  </button>
-                ))}
+              <div className="flex bg-muted/60 border border-border rounded p-0.5 gap-0.5 font-mono text-[11px]">
+                {(['low', 'medium', 'high'] as const).map((p) => {
+                  const isSelected = modalTaskPriority === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setModalTaskPriority(p)}
+                      className={`
+                        flex-1 py-1 rounded capitalize transition-colors cursor-pointer
+                        ${isSelected
+                          ? 'bg-background text-foreground font-semibold shadow-xs border border-border'
+                          : 'text-muted-foreground hover:text-foreground'}
+                      `}
+                    >
+                      {p}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-450 dark:text-zinc-500 mb-1.5">
+            <label className="block text-[11px] font-mono uppercase tracking-wider text-muted-foreground mb-1">
               Status
             </label>
-            <div className="flex bg-zinc-550 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-1 gap-1">
-              {(['pending', 'in_progress', 'completed'] as const).map(s => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setModalTaskStatus(s)}
-                  className={`
-                    flex-1 py-1.5 text-xs font-semibold rounded-lg capitalize transition-all select-none
-                    ${modalTaskStatus === s
-                      ? 'bg-white dark:bg-zinc-750 text-indigo-600 dark:text-indigo-400 shadow-sm border border-zinc-200/50 dark:border-zinc-700/50'
-                      : 'text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300'}
-                  `}
-                >
-                  {s.replace('_', ' ')}
-                </button>
-              ))}
+            <div className="flex bg-muted/60 border border-border rounded p-0.5 gap-0.5 font-mono text-[11px]">
+              {(['pending', 'in_progress', 'completed'] as const).map((s) => {
+                const isSelected = modalTaskStatus === s;
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setModalTaskStatus(s)}
+                    className={`
+                      flex-1 py-1 rounded capitalize transition-colors cursor-pointer
+                      ${isSelected
+                        ? 'bg-background text-foreground font-semibold shadow-xs border border-border'
+                        : 'text-muted-foreground hover:text-foreground'}
+                    `}
+                  >
+                    {s.replace('_', ' ')}
+                  </button>
+                );
+              })}
             </div>
           </div>
+        </div>
 
-          {/* Action Buttons */}
-          <div className="pt-4 border-t border-zinc-150 dark:border-zinc-800 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="py-2.5 px-4.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-bold hover:bg-zinc-550 dark:hover:bg-zinc-850 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-xs font-bold text-white hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 shadow-md shadow-indigo-600/10 transition-all cursor-pointer"
-            >
-              {isLoading && <Loader2 className="h-3 w-3 animate-spin shrink-0" />}
-              <span>{editingTask ? 'Save Changes' : 'Add Task'}</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        {/* Action Buttons Footer */}
+        <div className="px-4 py-2.5 border-t border-border bg-card flex items-center justify-end gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="py-1 px-3 rounded border border-border text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="inline-flex items-center justify-center gap-1.5 py-1 px-3.5 rounded bg-primary text-primary-foreground hover:opacity-90 text-xs font-medium disabled:opacity-50 transition-opacity cursor-pointer pressable"
+          >
+            {isLoading && <Loader2 className="h-3 w-3 animate-spin shrink-0" />}
+            <span>{editingTask ? 'Save Changes' : 'Create Task'}</span>
+          </button>
+        </div>
+      </form>
+    </>
+  );
+}
+
+export default function TaskModal({
+  isOpen,
+  onClose,
+  editingTask,
+  onSave,
+  isLoading,
+}: TaskModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  const reduce = useReducedMotion();
+
+  useFocusTrap(modalRef, isOpen);
+  useScrollLock(isOpen);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    if (isOpen) window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
+  return (
+    <AnimatePresence mode="wait">
+      {isOpen && (
+        <motion.div
+          key="task-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="task-modal-title"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: motionTokens.duration.fast }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+        >
+          <motion.div
+            key="task-modal-card"
+            ref={modalRef}
+            initial={{
+              opacity: 0,
+              scale: reduce ? 1 : 0.98,
+              y: reduce ? 0 : 8,
+            }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              y: 0,
+            }}
+            exit={{
+              opacity: 0,
+              scale: reduce ? 1 : 0.98,
+              y: reduce ? 0 : 4,
+            }}
+            transition={{
+              duration: motionTokens.duration.normal,
+              ease: motionTokens.easing.smooth,
+            }}
+            className="bg-card border border-border rounded-md w-full max-w-md overflow-hidden shadow-lg flex flex-col max-h-[calc(100dvh-2rem)] text-foreground"
+          >
+            <TaskModalForm
+              key={editingTask ? editingTask.id : 'new-task'}
+              editingTask={editingTask}
+              onClose={onClose}
+              onSave={onSave}
+              isLoading={isLoading}
+            />
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

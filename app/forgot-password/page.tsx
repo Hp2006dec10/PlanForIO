@@ -4,12 +4,15 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Mail, Loader2, ArrowLeft, ArrowRight } from 'lucide-react';
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motionTokens } from '@/lib/motionTokens';
 import { FormState } from '@/lib/definitions';
 
 export default function ForgotPasswordPage() {
   const [state, setState] = useState<FormState>(undefined);
   const [pending, setPending] = useState(false);
   const router = useRouter();
+  const reduce = useReducedMotion();
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -34,11 +37,11 @@ export default function ForgotPasswordPage() {
         setState(result);
         setTimeout(() => {
           router.push(`/reset-password?email=${encodeURIComponent(data.email as string)}${result.activeOtp ? '&active=true' : ''}`);
-        }, 3000);
+        }, 2000);
       } else {
         setState(result);
       }
-    } catch (error) {
+    } catch {
       setState({ message: 'Something went wrong. Please try again.' });
     } finally {
       setPending(false);
@@ -46,63 +49,70 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="relative flex min-h-[100dvh] flex-col items-center justify-center overflow-hidden bg-zinc-50 px-4 py-12 text-zinc-900 antialiased">
-      {/* Background Glow effects */}
-      <div className="absolute top-1/4 left-1/4 -z-10 h-72 w-72 rounded-full bg-violet-600/[0.04] blur-[100px] pointer-events-none" />
-      <div className="absolute bottom-1/4 right-1/4 -z-10 h-72 w-72 rounded-full bg-indigo-600/[0.04] blur-[100px] pointer-events-none" />
-
-      <div className="w-full max-w-md">
-        {/* Card Container */}
-        <div className="relative overflow-hidden rounded-2xl border border-zinc-200 bg-white p-8 shadow-xl">
+    <div className="relative flex min-h-[100dvh] flex-col items-center justify-center bg-background bg-dot-matrix px-4 py-8 text-foreground antialiased selection:bg-accent selection:text-white">
+      <div className="w-full max-w-sm">
+        <motion.div
+          initial={{ opacity: 0, y: reduce ? 0 : 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: motionTokens.duration.normal, ease: motionTokens.easing.smooth }}
+          className="rounded-md border border-border bg-card p-6 shadow-xs"
+        >
           {/* Back Link */}
-          <Link href="/login" className="inline-flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-800 transition-colors mb-6">
-            <ArrowLeft className="h-3 w-3" />
+          <Link
+            href="/login"
+            className="inline-flex items-center gap-1.5 text-xs font-mono text-muted-foreground hover:text-foreground transition-colors mb-4 group"
+          >
+            <ArrowLeft className="h-3 w-3 group-hover:-translate-x-0.5 transition-transform" />
             Back to Sign In
           </Link>
 
           {/* Header */}
-          <div className="mb-8 text-center">
-            <h1 className="text-3xl font-bold tracking-tight bg-gradient-to-r from-violet-600 to-indigo-600 bg-clip-text text-transparent">
-              Forgot Password
+          <div className="mb-6">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">
+              Reset password
             </h1>
-            <p className="mt-2 text-sm text-zinc-500">
-              Enter your email to request a reset code
+            <p className="mt-1 text-xs text-muted-foreground">
+              Enter your email to receive a secure recovery code.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {state?.message && (
-              <div
-                className={`rounded-lg border p-3 text-sm ${
-                  state.success || state.activeOtp
-                    ? 'border-indigo-200 bg-indigo-50 text-indigo-750'
-                    : 'border-red-200 bg-red-50 text-red-700'
-                }`}
-              >
-                {state.message}
-              </div>
-            )}
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <AnimatePresence>
+              {state?.message && (
+                <motion.div
+                  initial={{ opacity: 0, y: -4, height: 0 }}
+                  animate={{ opacity: 1, y: 0, height: 'auto' }}
+                  exit={{ opacity: 0, y: -4, height: 0 }}
+                  transition={{ duration: motionTokens.duration.fast }}
+                  className={`rounded border p-2.5 text-xs ${
+                    state.success || state.activeOtp
+                      ? 'border-accent/40 bg-accent/10 text-accent'
+                      : 'border-destructive/40 bg-destructive/10 text-destructive'
+                  }`}
+                >
+                  {state.message}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Email Input */}
             <div>
-              <label htmlFor="email" className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 mb-1.5">
+              <label htmlFor="email" className="block text-xs font-mono uppercase tracking-wider text-muted-foreground mb-1.5">
                 Email Address
               </label>
               <div className="relative">
-                <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-                  <Mail className="h-4.5 w-4.5 text-zinc-400" />
-                </div>
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                 <input
                   id="email"
                   name="email"
                   type="email"
                   required
-                  placeholder="you@example.com"
-                  className="block w-full rounded-lg border border-zinc-200 bg-zinc-50 py-2.5 pl-10 pr-4 text-sm text-zinc-900 placeholder-zinc-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-colors"
+                  placeholder="name@example.com"
+                  className="w-full rounded border border-border bg-background py-1.5 pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-colors font-sans"
                 />
               </div>
               {state?.errors?.email && (
-                <p className="mt-1 text-xs text-red-650">{state.errors.email[0]}</p>
+                <p className="mt-1 text-xs text-destructive">{state.errors.email[0]}</p>
               )}
             </div>
 
@@ -110,22 +120,22 @@ export default function ForgotPasswordPage() {
             <button
               type="submit"
               disabled={pending}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 py-2.5 text-sm font-semibold text-white shadow-lg hover:from-violet-500 hover:to-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 disabled:opacity-50 transition-all cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 rounded bg-primary text-primary-foreground hover:opacity-90 py-2 text-xs font-medium shadow-xs transition-opacity cursor-pointer disabled:opacity-50 pressable"
             >
               {pending ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Sending OTP...
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Sending code...</span>
                 </>
               ) : (
                 <>
-                  Send Reset OTP
-                  <ArrowRight className="h-4 w-4" />
+                  <span>Send Recovery Code</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </>
               )}
             </button>
           </form>
-        </div>
+        </motion.div>
       </div>
     </div>
   );
