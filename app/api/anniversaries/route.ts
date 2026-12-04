@@ -22,11 +22,11 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    const { name, description, date, listId, isImportant, reminderTime } = validated.data;
+    const { name, description, date, listId } = validated.data;
 
-    // Fetch user settings to check if they opted out of email reminders entirely
     const user = await prisma.user.findUnique({
       where: { id: session.userId },
+      select: { id: true },
     });
 
     if (!user) {
@@ -50,16 +50,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: 'Cannot add an anniversary to a regular list' }, { status: 400 });
     }
 
-    // If user opted out entirely, default new anniversaries to not important (no reminder)
-    const finalIsImportant = body.isImportant !== undefined ? isImportant : user.emailRemindersEnabled;
-
     const anniversary = await prisma.anniversary.create({
       data: {
         name,
         description,
         date,
-        isImportant: finalIsImportant,
-        reminderTime,
         listId,
         userId: session.userId,
       },

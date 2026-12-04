@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { THEME_STORAGE_KEY } from "@/lib/theme";
 import "./globals.css";
+import AppMessageProvider from "./components/AppMessageProvider";
 
 const inter = Inter({
   variable: "--font-sans",
@@ -14,9 +16,15 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+// Apply the saved preference before the first paint, including on full reloads.
+const themeScript = `try {
+  const theme = localStorage.getItem(${JSON.stringify(THEME_STORAGE_KEY)});
+  document.documentElement.classList.toggle("dark", theme !== "light");
+} catch {}`;
+
 export const metadata: Metadata = {
-  title: "TaskFlow — Modern Task & Special Dates Manager",
-  description: "A high-craft task and anniversary manager built with precision and clarity.",
+  title: "Planforio | Tasks and Special Dates",
+  description: "Organize your tasks, track due dates, and keep birthdays and anniversaries in one place.",
 };
 
 export default function RootLayout({
@@ -30,8 +38,11 @@ export default function RootLayout({
       className={`${inter.variable} ${jetbrainsMono.variable} h-full antialiased dark`}
       suppressHydrationWarning
     >
-      <body className="h-full font-sans antialiased bg-background text-foreground selection:bg-accent selection:text-white">
-        {children}
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
+      <body className="h-full font-sans antialiased bg-background text-foreground selection:bg-accent selection:text-accent-foreground">
+        <AppMessageProvider>{children}</AppMessageProvider>
       </body>
     </html>
   );

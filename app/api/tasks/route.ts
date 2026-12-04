@@ -37,8 +37,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: 'Forbidden' }, { status: 403 });
     }
 
-    if (list.type === 'anniversary') {
-      return NextResponse.json({ message: 'Cannot create tasks in a Special Dates list' }, { status: 400 });
+    if (list.type === 'anniversary' || list.type === 'routine') {
+      return NextResponse.json({ message: 'Tasks can only be added to regular collections' }, { status: 400 });
     }
 
     const task = await prisma.task.create({

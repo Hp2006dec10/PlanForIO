@@ -16,8 +16,6 @@ export interface Anniversary {
   name: string;
   description: string | null;
   date: string | Date;
-  isImportant: boolean;
-  reminderTime: string; // "12 AM" or "8 AM"
   userId: string;
   listId: string;
   createdAt: string | Date;
@@ -30,7 +28,7 @@ export interface List {
   userId: string;
   tasks: Task[];
   anniversaries?: Anniversary[];
-  type: string; // "regular" or "anniversary"
+  type: string;
   createdAt: string | Date;
   updatedAt: string | Date;
 }
@@ -40,5 +38,4 @@ export interface UserInfo {
   name: string;
   email: string;
   isVerified: boolean;
-  emailRemindersEnabled: boolean;
 }

@@ -18,7 +18,6 @@ model User {
   tasks          Task[]
   otps           Otp[]
   anniversaries  Anniversary[]
-  emailRemindersEnabled Boolean @default(true)
 }
 
 model Otp {
@@ -38,9 +37,13 @@ model List {
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   tasks         Task[]
   anniversaries Anniversary[]
+  routines      Routine[]
+  systemKey     String?
   type          String        @default("regular")
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
+
+  @@unique([userId, systemKey])
 }
 
 model Task {
@@ -63,12 +66,58 @@ model Anniversary {
   name        String
   description String?
   date        DateTime
-  isImportant Boolean  @default(true)
-  reminderTime String  @default("8 AM")
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   listId      String
   list        List     @relation(fields: [listId], references: [id], onDelete: Cascade)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+model Routine {
+  id          String              @id @default(uuid())
+  name        String
+  notes       String?
+  timeZone    String
+  version     Int                 @default(1)
+  listId      String
+  list        List                @relation(fields: [listId], references: [id], onDelete: Cascade)
+  schedules   RoutineSchedule[]
+  outcomes    RoutineOutcome[]
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([listId])
+}
+
+model RoutineSchedule {
+  id            String   @id @default(uuid())
+  routineId     String
+  routine       Routine  @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  effectiveFrom String   @db.VarChar(10)
+  startDate     String   @db.VarChar(10)
+  endDate       String   @db.VarChar(10)
+  frequency     String
+  interval      Int
+  slots         Json
+  skipBehavior  String   @default("missed")
+  totalOccurrences Int?
+
+  @@unique([routineId, effectiveFrom])
+}
+
+enum RoutineOutcomeStatus {
+  completed
+  skipped
+}
+
+model RoutineOutcome {
+  routineId String
+  routine   Routine              @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  date      String               @db.VarChar(10)
+  time      String               @db.VarChar(5)
+  status    RoutineOutcomeStatus
+  completedOn String?            @db.VarChar(10)
+
+  @@id([routineId, date, time])
 }

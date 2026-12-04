@@ -1,8 +1,10 @@
 {
-  "name": "todo-list-app",
+  "name": "planforio",
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test:routines": "node --test tests/routines.test.cjs tests/routine-actions.test.cjs",
+    "predev": "prisma generate",
     "dev": "next dev",
     "build": "prisma generate && next build",
     "onlybuild": "next build",

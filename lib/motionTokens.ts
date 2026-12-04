@@ -8,9 +8,9 @@
 
 export const motionTokens = {
   duration: {
-    fast: 0.1,    // 100ms
-    normal: 0.15, // 150ms
-    slow: 0.2,    // 200ms maximum
+    fast: 0.2,    // 200ms
+    normal: 0.5, // 250ms
+    slow: 1,    // 1000ms maximum
   },
   easing: {
     smooth: [0.16, 1, 0.3, 1] as [number, number, number, number], // snappy ease-out

@@ -40,8 +40,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ message: 'Forbidden' }, { status: 403 });
     }
 
-    if (list.type === 'anniversary') {
-      return NextResponse.json({ message: 'Cannot rename the system special dates list' }, { status: 400 });
+    if (list.type === 'anniversary' || list.type === 'routine') {
+      return NextResponse.json({ message: 'Cannot rename a built-in collection' }, { status: 400 });
     }
 
     const updatedList = await prisma.list.update({
@@ -82,8 +82,8 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ message: 'Forbidden' }, { status: 403 });
     }
 
-    if (list.type === 'anniversary') {
-      return NextResponse.json({ message: 'Cannot delete the system special dates list' }, { status: 400 });
+    if (list.type === 'anniversary' || list.type === 'routine') {
+      return NextResponse.json({ message: 'Cannot delete a built-in collection' }, { status: 400 });
     }
 
     await prisma.list.delete({

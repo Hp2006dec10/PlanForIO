@@ -1,6 +1,7 @@
 import { getSessionUser } from '@/lib/dal';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
+import { ensureRoutineList } from '@/lib/routines';
 import DashboardClient from './DashboardClient';
 import { List } from './types';
 
@@ -19,12 +20,14 @@ export default async function DashboardPage() {
   if (!anniversaryExists) {
     await prisma.list.create({
       data: {
-        name: 'Special Dates',
+        name: 'Specials',
         type: 'anniversary',
         userId: user.id,
       },
     });
   }
+
+  await ensureRoutineList(user.id);
 
   // Fetch initial lists, tasks and anniversaries for instantaneous render
   const initialLists = await prisma.list.findMany({

@@ -4,7 +4,7 @@
 
 :root {
   /* tweakcn theme variables - Light Mode (High-Craft Precision) */
-  --background: 240 5% 98%;
+  --background: 240 10% 97.5%;
   --foreground: 240 10% 4%;
   --card: 0 0% 100%;
   --card-foreground: 240 10% 4%;
@@ -22,10 +22,10 @@
 
   /* Single Accent: Crisp Studio Orange (#EA580C) */
   --accent: 24 95% 48%;
-  --accent-foreground: 0 0% 100%;
+  --accent-foreground: 240 10% 4%;
 
   /* Semantic Feedback */
-  --destructive: 0 84% 60%;
+  --destructive: 0 72% 42%;
   --destructive-foreground: 0 0% 100%;
   --success: 142 71% 45%;
   --warning: 38 92% 50%;
@@ -68,10 +68,10 @@
 
   /* Single Accent: Crisp Studio Orange (#F97316) */
   --accent: 24 95% 53%;
-  --accent-foreground: 0 0% 100%;
+  --accent-foreground: 240 10% 4%;
 
   /* Semantic Feedback */
-  --destructive: 0 72% 51%;
+  --destructive: 0 84% 68%;
   --destructive-foreground: 0 0% 100%;
   --success: 142 70% 50%;
   --warning: 38 92% 50%;
@@ -110,6 +110,7 @@
   --color-accent-foreground: hsl(var(--accent-foreground));
   --color-destructive: hsl(var(--destructive));
   --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-warning: hsl(var(--warning));
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
@@ -134,7 +135,7 @@ body {
 
 /* Crisp Technical Backgrounds per DESIGN.md Section 5 */
 .bg-dot-matrix {
-  background-image: radial-gradient(hsl(var(--foreground) / 0.08) 1px, transparent 1px);
+  background-image: radial-gradient(hsl(var(--foreground) / 0.045) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 
@@ -201,4 +202,50 @@ select option {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+
+@layer components {
+  .button-primary,
+  .button-secondary,
+  .icon-button {
+    @apply inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded px-3 text-sm font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .button-primary {
+    @apply bg-accent text-accent-foreground hover:bg-accent/90;
+  }
+
+  .button-secondary {
+    @apply border border-border bg-card text-foreground hover:bg-muted;
+  }
+
+  .icon-button {
+    @apply min-w-9 px-0 text-muted-foreground hover:bg-muted hover:text-foreground;
+  }
+
+  .field-control {
+    @apply min-h-10 w-full min-w-0 rounded border border-border bg-background px-3 text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:border-ring;
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-sm font-medium text-foreground;
+  }
+
+  .select-control {
+    @apply appearance-none min-h-9 cursor-pointer rounded border border-border bg-card pr-6 pl-2.5 text-sm sm:pr-8 sm:pl-3 text-foreground;
+  }
+}
+
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
 }

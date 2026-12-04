@@ -1,19 +1,21 @@
 'use client';
 
-import { useState, useMemo, useSyncExternalStore } from 'react';
+import { useState, useMemo, useRef, useSyncExternalStore } from 'react';
 import {
-  Folder, Plus, AlertCircle, CheckCircle2, Search, Menu, Calendar, X,
+  AlertCircle, CalendarDays, ChevronRight, Folder, ListChecks, Menu, Plus, Search, X, type LucideIcon,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { motionTokens } from '@/lib/motionTokens';
-import Sidebar from './components/Sidebar';
-import TaskCard from './components/TaskCard';
-import TaskFilters from './components/TaskFilters';
-import TaskModal from './components/TaskModal';
-import AnniversaryCard from './components/AnniversaryCard';
-import AnniversaryFilters from './components/AnniversaryFilters';
-import AnniversaryModal from './components/AnniversaryModal';
+import { AnimatePresence } from 'motion/react';
+import { useAppMessage, type ConfirmOptions } from '@/app/components/AppMessageProvider';
+import Brand from '@/app/components/Brand';
+import Sidebar from '../components/Sidebar';
+import TaskCard from '../components/TaskCard';
+import TaskFilters from '../components/TaskFilters';
+import TaskModal from '../components/TaskModal';
+import AnniversaryCard from '../components/AnniversaryCard';
+import AnniversaryFilters from '../components/AnniversaryFilters';
+import AnniversaryModal from '../components/AnniversaryModal';
 import { Task, List, UserInfo, Anniversary } from './types';
+import RoutineCollection from './RoutineCollection';
 
 interface DashboardClientProps {
   user: UserInfo;
@@ -23,34 +25,15 @@ interface DashboardClientProps {
 const emptySubscribe = () => () => {};
 
 export default function DashboardClient({ user, initialLists }: DashboardClientProps) {
+  const { showConfirm } = useAppMessage();
+  const pendingDeletions = useRef(new Set<string>());
   const [lists, setLists] = useState<List[]>(initialLists);
-  const [activeListId, setActiveListId] = useState<string | null>(
+  const [selectedListId, setSelectedListId] = useState<string | null>(
     initialLists.length > 0 ? initialLists[0].id : null
   );
 
-  const [currentUser, setCurrentUser] = useState<UserInfo>(user);
-
-  const handleToggleUserReminders = async (enabled: boolean) => {
-    setCurrentUser(prev => ({ ...prev, emailRemindersEnabled: enabled }));
-    try {
-      const res = await fetch('/api/user/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ emailRemindersEnabled: enabled }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setCurrentUser(prev => ({ ...prev, emailRemindersEnabled: !enabled }));
-        setErrorMessage(data.message || 'Failed to update reminder settings');
-      }
-    } catch (err) {
-      setCurrentUser(prev => ({ ...prev, emailRemindersEnabled: !enabled }));
-      setErrorMessage('Network error, failed to update settings');
-    }
-  };
-
   // App settings & state
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Filter/Sort States for Tasks
   const [searchQuery, setSearchQuery] = useState('');
@@ -80,8 +63,41 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
 
   // Find currently active list
   const activeList = useMemo(() => {
-    return lists.find(l => l.id === activeListId) || null;
-  }, [lists, activeListId]);
+    return lists.find(list => list.id === selectedListId) ?? lists[0] ?? null;
+  }, [lists, selectedListId]);
+  const activeListId = activeList?.id ?? null;
+
+  const deleteAfterConfirmation = async (endpoint: string, options: ConfirmOptions, failureMessage: string) => {
+    if (pendingDeletions.current.has(endpoint)) return false;
+    pendingDeletions.current.add(endpoint);
+    const opener = document.activeElement;
+
+    try {
+      if (!await showConfirm(options)) return false;
+
+      setErrorMessage('');
+      const res = await fetch(endpoint, { method: 'DELETE' });
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        setErrorMessage(data.message || failureMessage);
+        return false;
+      }
+
+      if (opener && document.activeElement === opener) {
+        const fallback = opener.closest('[role="dialog"]')?.querySelector<HTMLElement>('[data-message-focus-fallback]')
+          ?? document.querySelector<HTMLElement>('main [data-message-focus-fallback]');
+        fallback?.focus({ preventScroll: true });
+      }
+
+      return true;
+    } catch {
+      setErrorMessage(failureMessage);
+      return false;
+    } finally {
+      pendingDeletions.current.delete(endpoint);
+    }
+  };
 
   // List Operations
   const handleCreateList = async (name: string) => {
@@ -97,13 +113,13 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
 
       if (res.ok && data.success) {
         setLists(prev => [...prev, data.list]);
-        setActiveListId(data.list.id);
+        setSelectedListId(data.list.id);
         return true;
       } else {
         setErrorMessage(data.message || 'Failed to create list');
         return false;
       }
-    } catch (err) {
+    } catch {
       setErrorMessage('Network error, please try again.');
       return false;
     } finally {
@@ -129,7 +145,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
         setErrorMessage(data.message || 'Failed to rename list');
         return false;
       }
-    } catch (err) {
+    } catch {
       setErrorMessage('Network error');
       return false;
     } finally {
@@ -138,38 +154,29 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   };
 
   const handleDeleteList = async (listId: string) => {
-    setIsLoading(true);
-    setErrorMessage('');
-    try {
-      const res = await fetch(`/api/lists/${listId}`, { method: 'DELETE' });
-      const data = await res.json();
+    const list = lists.find(item => item.id === listId);
+    if (!list) return false;
 
-      if (res.ok && data.success) {
-        const remainingLists = lists.filter(l => l.id !== listId);
-        setLists(remainingLists);
-        if (activeListId === listId) {
-          setActiveListId(remainingLists.length > 0 ? remainingLists[0].id : null);
-        }
-        return true;
-      } else {
-        setErrorMessage(data.message || 'Failed to delete list');
-        return false;
-      }
-    } catch (err) {
-      setErrorMessage('Network error');
-      return false;
-    } finally {
-      setIsLoading(false);
-    }
+    const deleted = await deleteAfterConfirmation(`/api/lists/${list.id}`, {
+      title: 'Delete collection?',
+      message: `“${list.name}” and all of its tasks will be permanently deleted.`,
+      confirmLabel: 'Delete collection',
+      destructive: true,
+    }, 'Could not delete the collection. Please try again.');
+
+    if (deleted) setLists(previous => previous.filter(item => item.id !== list.id));
+    return deleted;
   };
 
   // Task Operations
   const handleOpenCreateTask = () => {
+    setErrorMessage('');
     setEditingTask(null);
     setTaskModalOpen(true);
   };
 
   const handleOpenEditTask = (task: Task) => {
+    setErrorMessage('');
     setEditingTask(task);
     setTaskModalOpen(true);
   };
@@ -223,7 +230,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
         setErrorMessage(data.message || 'Failed to save task');
         return false;
       }
-    } catch (err) {
+    } catch {
       setErrorMessage('Network error');
       return false;
     } finally {
@@ -232,23 +239,20 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    if (!confirm('Are you sure you want to delete this task?')) return;
+    const task = activeList?.tasks.find(item => item.id === taskId);
+    if (!task) return;
 
-    try {
-      const res = await fetch(`/api/tasks/${taskId}`, { method: 'DELETE' });
-      const data = await res.json();
+    const deleted = await deleteAfterConfirmation(`/api/tasks/${task.id}`, {
+      title: 'Delete task?',
+      message: `“${task.name}” will be permanently deleted.`,
+      confirmLabel: 'Delete task',
+      destructive: true,
+    }, 'Could not delete the task. Please try again.');
 
-      if (res.ok && data.success) {
-        setLists(prev => prev.map(l => {
-          if (l.id !== activeListId) return l;
-          return {
-            ...l,
-            tasks: l.tasks.filter(t => t.id !== taskId)
-          };
-        }));
-      }
-    } catch (err) {
-      console.error('Delete task error:', err);
+    if (deleted) {
+      setLists(previous => previous.map(list => list.id === task.listId
+        ? { ...list, tasks: list.tasks.filter(item => item.id !== task.id) }
+        : list));
     }
   };
 
@@ -282,7 +286,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
           };
         }));
       }
-    } catch (err) {
+    } catch {
       // Rollback on network error
       setLists(prev => prev.map(l => {
         if (l.id !== task.listId) return l;
@@ -296,11 +300,13 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
 
   // Anniversary Operations
   const handleOpenCreateAnniversary = () => {
+    setErrorMessage('');
     setEditingAnniversary(null);
     setAnniversaryModalOpen(true);
   };
 
   const handleOpenEditAnniversary = (anniversary: Anniversary) => {
+    setErrorMessage('');
     setEditingAnniversary(anniversary);
     setAnniversaryModalOpen(true);
   };
@@ -309,8 +315,6 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     name: string;
     description: string | null;
     date: string;
-    isImportant: boolean;
-    reminderTime: '12 AM' | '8 AM';
   }) => {
     setIsLoading(true);
     setErrorMessage('');
@@ -355,7 +359,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
         setErrorMessage(data.message || 'Failed to save special date');
         return false;
       }
-    } catch (err) {
+    } catch {
       setErrorMessage('Network error');
       return false;
     } finally {
@@ -364,24 +368,20 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   };
 
   const handleDeleteAnniversary = async (anniversaryId: string) => {
-    if (!confirm('Are you sure you want to delete this special date?')) return;
+    const anniversary = activeList?.anniversaries?.find(item => item.id === anniversaryId);
+    if (!anniversary) return;
 
-    try {
-      const res = await fetch(`/api/anniversaries/${anniversaryId}`, { method: 'DELETE' });
-      const data = await res.json();
+    const deleted = await deleteAfterConfirmation(`/api/anniversaries/${anniversary.id}`, {
+      title: 'Delete special date?',
+      message: `“${anniversary.name}” will be permanently deleted.`,
+      confirmLabel: 'Delete special date',
+      destructive: true,
+    }, 'Could not delete the special date. Please try again.');
 
-      if (res.ok && data.success) {
-        setLists(prev => prev.map(l => {
-          if (l.id !== activeListId) return l;
-          const currentAnniversaries = l.anniversaries || [];
-          return {
-            ...l,
-            anniversaries: currentAnniversaries.filter(a => a.id !== anniversaryId)
-          };
-        }));
-      }
-    } catch (err) {
-      console.error('Delete anniversary error:', err);
+    if (deleted) {
+      setLists(previous => previous.map(list => list.id === anniversary.listId
+        ? { ...list, anniversaries: list.anniversaries?.filter(item => item.id !== anniversary.id) }
+        : list));
     }
   };
 
@@ -393,7 +393,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
 
     // 1. Search Query Filter
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.trim().toLowerCase();
       result = result.filter(t =>
         t.name.toLowerCase().includes(q) ||
         (t.description && t.description.toLowerCase().includes(q))
@@ -452,7 +452,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
 
     // 1. Search Query Filter
     if (anniversarySearchQuery.trim()) {
-      const q = anniversarySearchQuery.toLowerCase();
+      const q = anniversarySearchQuery.trim().toLowerCase();
       result = result.filter(a =>
         a.name.toLowerCase().includes(q) ||
         (a.description && a.description.toLowerCase().includes(q))
@@ -520,14 +520,19 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   }, [activeTasksCount]);
 
   const isAnniversaryActive = activeList?.type === 'anniversary';
+  const isRoutineActive = activeList?.type === 'routine';
+  const dateCount = activeList?.anniversaries?.length ?? 0;
+  const hasTaskFilters = Boolean(searchQuery.trim() || statusFilter !== 'all' || priorityFilter !== 'all');
+  const hasDateSearch = Boolean(anniversarySearchQuery.trim());
+  const ListIcon = isAnniversaryActive ? CalendarDays : Folder;
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-background font-sans text-foreground flex flex-col md:flex-row antialiased">
+    <div className="fixed inset-0 flex overflow-hidden bg-background bg-dot-matrix text-foreground">
       <Sidebar
-        user={currentUser}
+        user={user}
         lists={lists}
         activeListId={activeListId}
-        setActiveListId={setActiveListId}
+        setActiveListId={setSelectedListId}
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
         onCreateList={handleCreateList}
@@ -536,196 +541,107 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
         isLoading={isLoading}
         isCreatingList={isCreatingList}
         setIsCreatingList={setIsCreatingList}
-        onToggleUserReminders={handleToggleUserReminders}
+        mobileError={sidebarOpen ? errorMessage : ''}
       />
 
-      {/* Main Workspace Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-background">
-        {/* Top Navbar */}
-        <header className="h-12 shrink-0 border-b border-border bg-card/80 backdrop-blur-md sticky top-0 z-20 px-4 sm:px-6 flex items-center justify-between">
-          <div className="flex items-center gap-3 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 sm:px-8 md:h-16">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
+            <div className="flex md:hidden"><Brand iconOnly /></div>
             <button
+              id="workspace-navigation-button"
               type="button"
+              aria-label="Open navigation"
+              aria-haspopup="dialog"
+              aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(true)}
-              className="md:hidden p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-              aria-label="Open sidebar"
+              className="icon-button md:hidden"
             >
-              <Menu className="h-4 w-4" />
+              <Menu aria-hidden="true" className="size-5" />
             </button>
 
-            {/* Quick Search */}
-            {activeListId && (
-              <div className="relative max-w-sm w-full hidden sm:block">
-                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-                <input
-                  type="text"
-                  placeholder={isAnniversaryActive ? "Search special dates..." : "Search tasks..."}
-                  value={isAnniversaryActive ? anniversarySearchQuery : searchQuery}
-                  onChange={e => isAnniversaryActive ? setAnniversarySearchQuery(e.target.value) : setSearchQuery(e.target.value)}
-                  className="w-full bg-background border border-border rounded py-1 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition-colors font-sans"
-                />
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
-                  <kbd className="text-[10px] font-mono text-muted-foreground border border-border rounded px-1">
-                    /
-                  </kbd>
-                </div>
-              </div>
-            )}
+            <nav aria-label="Workspace location" className="flex min-w-0 items-center gap-1.5 text-sm sm:gap-2.5">
+              <span className={`shrink-0 text-muted-foreground ${activeList ? 'hidden sm:inline' : ''}`}>Workspace</span>
+              {activeList && (
+                <>
+                  <ChevronRight aria-hidden="true" className="hidden size-3.5 shrink-0 text-muted-foreground sm:block" />
+                  {!isAnniversaryActive && !isRoutineActive && (
+                    <>
+                      <span className="shrink-0 text-muted-foreground">Collections</span>
+                      <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                    </>
+                  )}
+                  <span aria-current="location" title={activeList.name} className="truncate font-medium">{activeList.name}</span>
+                </>
+              )}
+            </nav>
           </div>
-
-          {/* Right Status */}
-          <div className="flex items-center gap-2">
-            <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono tabular-nums text-muted-foreground px-2 py-1 rounded border border-border bg-card">
-              <Calendar className="h-3 w-3 text-accent" />
-              <span>
-                {mounted ? new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date()) : ''}
-              </span>
-            </div>
-          </div>
+          <span className="hidden shrink-0 items-center gap-2 text-xs font-mono text-muted-foreground tabular-nums sm:flex">
+            <CalendarDays aria-hidden="true" className="size-4" />
+            {mounted && new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}
+          </span>
         </header>
 
-        {/* Workspace Content */}
-        <main className="flex-1 overflow-y-auto min-h-0 p-4 sm:p-6 max-w-5xl mx-auto w-full">
-          <AnimatePresence>
-            {errorMessage && (
-              <motion.div
-                initial={{ opacity: 0, y: -4, height: 0 }}
-                animate={{ opacity: 1, y: 0, height: 'auto' }}
-                exit={{ opacity: 0, y: -4, height: 0 }}
-                transition={{ duration: motionTokens.duration.fast }}
-                className="mb-4 p-2.5 rounded border border-destructive/40 bg-destructive/10 text-destructive text-xs flex items-center justify-between gap-2"
-              >
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{errorMessage}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setErrorMessage('')}
-                  className="hover:opacity-80 p-0.5 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-8 lg:py-9">
+            {errorMessage && !taskModalOpen && !anniversaryModalOpen && !sidebarOpen && (
+              <div role="alert" className="mb-5 flex items-center gap-2 rounded-md border border-destructive/40 bg-card py-1 pl-3 pr-1 text-sm text-destructive">
+                <AlertCircle aria-hidden="true" className="size-4 shrink-0" />
+                <span className="flex-1">{errorMessage}</span>
+                <button type="button" onClick={() => setErrorMessage('')} aria-label="Dismiss error" className="icon-button">
+                  <X aria-hidden="true" className="size-4" />
                 </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {!activeList ? (
-            /* Empty State: No active list selected */
-            <motion.div
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: motionTokens.duration.normal, ease: motionTokens.easing.smooth }}
-              className="py-16 flex flex-col justify-center items-center text-center max-w-sm mx-auto px-4"
-            >
-              <div className="h-8 w-8 rounded border border-border bg-muted flex items-center justify-center mb-3 text-muted-foreground">
-                <Folder className="h-4 w-4" />
               </div>
-              <h2 className="text-base font-semibold tracking-tight mb-1 text-foreground">
-                No collection selected
-              </h2>
-              <p className="text-xs text-muted-foreground mb-4 leading-relaxed">
-                Select a collection in the sidebar or create a new one to organize tasks.
-              </p>
-              <button
-                type="button"
-                onClick={() => setIsCreatingList(true)}
-                className="inline-flex items-center gap-1.5 py-1 px-3 rounded bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity cursor-pointer pressable"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Create Collection
-              </button>
-            </motion.div>
-          ) : (
-            /* Active List Workspace */
-            <div className="max-w-4xl mx-auto space-y-4 min-w-0">
-                {/* List Header, Title & Productivity Progress */}
-                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-3 border-b border-border">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <div className="h-6 w-6 rounded border border-border bg-muted/40 flex items-center justify-center text-accent">
-                        {isAnniversaryActive ? (
-                          <Calendar className="h-3.5 w-3.5" />
-                        ) : (
-                          <Folder className="h-3.5 w-3.5" />
-                        )}
-                      </div>
-                      <div>
-                        <h1 className="text-base sm:text-lg font-semibold tracking-tight text-foreground">
-                          {activeList.name}
-                        </h1>
-                      </div>
+            )}
+
+            {!activeList ? (
+              <>
+                <h1 tabIndex={-1} data-message-focus-fallback className="mb-5 text-xl font-semibold tracking-tight">Workspace</h1>
+                <WorkspaceEmpty
+                  icon={Folder}
+                  title="No collection selected"
+                  description="Choose a collection or create one to start organizing your tasks."
+                  actionLabel="New collection"
+                  onAction={() => {
+                    setIsCreatingList(true);
+                    if (window.matchMedia('(width < 48rem)').matches) setSidebarOpen(true);
+                  }}
+                />
+              </>
+            ) : isRoutineActive ? (
+              <RoutineCollection />
+            ) : (
+              <div className="grid gap-3 lg:gap-5">
+                <div className="flex items-center justify-between gap-3 md:items-start">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    <div className="hidden size-10 shrink-0 place-items-center rounded-md border border-border bg-card text-muted-foreground sm:grid">
+                      <ListIcon aria-hidden="true" className="size-[18px]" />
                     </div>
-
-                    {isAnniversaryActive ? (
-                      <p className="text-xs font-mono text-muted-foreground mt-1 tabular-nums">
-                        {(activeList.anniversaries || []).length} dates tracked
+                    <div className="min-w-0">
+                      <h1 tabIndex={-1} data-message-focus-fallback className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{activeList.name}</h1>
+                      <p className="mt-0.5 text-sm text-muted-foreground tabular-nums">
+                        {isAnniversaryActive
+                          ? `Tracking ${dateCount} recurring ${dateCount === 1 ? 'date' : 'dates'}`
+                          : <>
+                              {activeTasksCount.total} {activeTasksCount.total === 1 ? 'task' : 'tasks'}
+                              <span className="lg:hidden"> · {activeTasksCount.completed} done</span>
+                              <span className="hidden lg:inline"> in this collection</span>
+                            </>}
                       </p>
-                    ) : (
-                      <div className="mt-1">
-                        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-muted-foreground">
-                          <span className="text-foreground font-semibold">{activeTasksCount.total} total</span>
-                          <span>·</span>
-                          <span className="text-emerald-500 font-semibold">{activeTasksCount.completed} done</span>
-                          <span>·</span>
-                          <span>{activeTasksCount.pending} remaining</span>
-                          {highPriorityTasksCount > 0 && (
-                            <>
-                              <span>·</span>
-                              <span className="text-amber-500 font-semibold">{highPriorityTasksCount} urgent</span>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Productivity Progress Bar */}
-                        {activeTasksCount.total > 0 && (
-                          <div className="flex items-center gap-2 mt-1.5 max-w-xs">
-                            <div className="h-1.5 flex-1 bg-muted rounded-full overflow-hidden border border-border">
-                              <motion.div
-                                initial={{ width: 0 }}
-                                animate={{
-                                  width: `${completionPercentage}%`,
-                                }}
-                                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                                className="h-full bg-accent rounded-full"
-                              />
-                            </div>
-                            <span className="text-[11px] tabular-nums font-mono text-muted-foreground">
-                              {completionPercentage}%
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    </div>
                   </div>
-
-                  {/* Primary Action Button */}
-                  <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-                    {isAnniversaryActive ? (
-                      <button
-                        type="button"
-                        onClick={handleOpenCreateAnniversary}
-                        className="inline-flex items-center gap-1.5 py-1 px-3 rounded bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity cursor-pointer pressable"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add Date
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleOpenCreateTask}
-                        className="inline-flex items-center gap-1.5 py-1 px-3 rounded bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity cursor-pointer pressable"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        New Task
-                      </button>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={isAnniversaryActive ? handleOpenCreateAnniversary : handleOpenCreateTask}
+                    className="button-primary min-h-10"
+                  >
+                    <Plus aria-hidden="true" className="size-4" />
+                    {isAnniversaryActive ? 'Add date' : 'New task'}
+                  </button>
                 </div>
 
                 {isAnniversaryActive ? (
                   <>
-                    {/* Filtering, Sorting for Anniversary */}
                     <AnniversaryFilters
                       searchQuery={anniversarySearchQuery}
                       setSearchQuery={setAnniversarySearchQuery}
@@ -735,28 +651,17 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                       setSortOrder={setAnniversarySortOrder}
                     />
 
-                    {/* Anniversary List */}
                     {filteredAndSortedAnniversaries.length === 0 ? (
-                      <div className="bg-card rounded-md border border-border p-8 text-center shadow-xs">
-                        <div className="h-7 w-7 rounded border border-border bg-muted flex items-center justify-center mx-auto mb-2 text-muted-foreground">
-                          <Calendar className="h-3.5 w-3.5" />
-                        </div>
-                        <h3 className="text-xs font-semibold mb-1 text-foreground">No celebration dates found</h3>
-                        <p className="text-xs text-muted-foreground max-w-xs mx-auto mb-3 leading-relaxed">
-                          Add birthdays, anniversaries, or annual events to keep track of reminders.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={handleOpenCreateAnniversary}
-                          className="inline-flex items-center gap-1.5 py-1 px-3 rounded border border-border bg-card hover:bg-muted text-xs font-medium text-foreground transition-colors cursor-pointer"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          Add Date
-                        </button>
-                      </div>
+                      <WorkspaceEmpty
+                        icon={hasDateSearch ? Search : CalendarDays}
+                        title={hasDateSearch ? 'No matching dates' : 'No special dates yet'}
+                        description={hasDateSearch ? 'Try a different search or clear the current one.' : 'Add a birthday, anniversary, or other date that repeats each year.'}
+                        actionLabel={hasDateSearch ? 'Clear search' : 'Add a date'}
+                        onAction={hasDateSearch ? () => setAnniversarySearchQuery('') : handleOpenCreateAnniversary}
+                      />
                     ) : (
-                      <div className="space-y-1.5">
-                        <AnimatePresence mode="popLayout" initial={false}>
+                      <div role="list" aria-label="Special dates" key="dates" className="relative divide-y divide-border rounded-md border border-border bg-card">
+                        <AnimatePresence initial={false}>
                           {filteredAndSortedAnniversaries.map(anniversary => (
                             <AnniversaryCard
                               key={anniversary.id}
@@ -764,7 +669,6 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                               onEdit={handleOpenEditAnniversary}
                               onDelete={handleDeleteAnniversary}
                               mounted={mounted}
-                              userRemindersEnabled={currentUser.emailRemindersEnabled}
                             />
                           ))}
                         </AnimatePresence>
@@ -772,8 +676,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                     )}
                   </>
                 ) : (
-                  <>
-                    {/* Filtering, Sorting for Tasks */}
+                  <div className="space-y-3 lg:order-2 lg:space-y-5">
                     <TaskFilters
                       searchQuery={searchQuery}
                       setSearchQuery={setSearchQuery}
@@ -787,28 +690,21 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                       setSortOrder={setSortOrder}
                     />
 
-                    {/* Tasks List */}
                     {filteredAndSortedTasks.length === 0 ? (
-                      <div className="bg-card rounded-md border border-border p-8 text-center shadow-xs">
-                        <div className="h-7 w-7 rounded border border-border bg-muted flex items-center justify-center mx-auto mb-2 text-muted-foreground">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        </div>
-                        <h3 className="text-xs font-semibold mb-1 text-foreground">All tasks complete</h3>
-                        <p className="text-xs text-muted-foreground max-w-xs mx-auto mb-3 leading-relaxed">
-                          No tasks match the active filters. Create a new task to stay productive.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={handleOpenCreateTask}
-                          className="inline-flex items-center gap-1.5 py-1 px-3 rounded border border-border bg-card hover:bg-muted text-xs font-medium text-foreground transition-colors cursor-pointer"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          New Task
-                        </button>
-                      </div>
+                      <WorkspaceEmpty
+                        icon={hasTaskFilters ? Search : ListChecks}
+                        title={hasTaskFilters ? 'No matching tasks' : 'No tasks yet'}
+                        description={hasTaskFilters ? 'Clear the filters to see all tasks in this collection.' : 'Add a task to start planning what needs to get done.'}
+                        actionLabel={hasTaskFilters ? 'Clear filters' : 'Add a task'}
+                        onAction={hasTaskFilters ? () => {
+                          setSearchQuery('');
+                          setStatusFilter('all');
+                          setPriorityFilter('all');
+                        } : handleOpenCreateTask}
+                      />
                     ) : (
-                      <div className="space-y-1.5">
-                        <AnimatePresence mode="popLayout" initial={false}>
+                      <div role="list" aria-label="Tasks" key="tasks" className="relative divide-y divide-border rounded-md border border-border bg-card">
+                        <AnimatePresence initial={false}>
                           {filteredAndSortedTasks.map(task => (
                             <TaskCard
                               key={task.id}
@@ -822,29 +718,83 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                         </AnimatePresence>
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
-            </div>
-          )}
+
+                {!isAnniversaryActive && (
+                  <section aria-label="Collection progress" className="grid gap-3 rounded-md border border-border bg-card p-3 shadow-md lg:order-1 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-4 lg:p-4">
+                    <div>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <h2 className="text-sm font-medium">Completion</h2>
+                        <span className="font-mono text-xs text-muted-foreground tabular-nums">{completionPercentage}%</span>
+                      </div>
+                      <div
+                        role="progressbar"
+                        aria-label="Collection completion"
+                        aria-valuenow={completionPercentage}
+                        className="h-1.5 overflow-hidden rounded bg-muted"
+                      >
+                        <div className="h-full origin-left rounded bg-accent" style={{ transform: `scaleX(${completionPercentage / 100})` }} />
+                      </div>
+                    </div>
+                    <dl className="grid grid-cols-3 gap-3 border-t border-border pt-3 lg:gap-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+                      {[
+                        { label: 'Done', value: activeTasksCount.completed },
+                        { label: 'Remaining', value: activeTasksCount.pending },
+                        { label: 'High priority', value: highPriorityTasksCount },
+                      ].map(({ label, value }) => (
+                        <div key={label}>
+                          <dt className="text-xs text-muted-foreground">{label}</dt>
+                          <dd className="mt-0.5 font-mono text-sm font-medium tabular-nums">{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                )}
+              </div>
+            )}
+          </div>
         </main>
       </div>
 
       <TaskModal
         isOpen={taskModalOpen}
-        onClose={() => setTaskModalOpen(false)}
+        onClose={() => { setTaskModalOpen(false); setErrorMessage(''); }}
         editingTask={editingTask}
         onSave={handleSaveTask}
         isLoading={isLoading}
+        error={errorMessage}
       />
 
       <AnniversaryModal
         isOpen={anniversaryModalOpen}
-        onClose={() => setAnniversaryModalOpen(false)}
+        onClose={() => { setAnniversaryModalOpen(false); setErrorMessage(''); }}
         editingAnniversary={editingAnniversary}
         onSave={handleSaveAnniversary}
         isLoading={isLoading}
-        userRemindersEnabled={currentUser.emailRemindersEnabled}
+        error={errorMessage}
       />
+    </div>
+  );
+}
+
+function WorkspaceEmpty({ icon: Icon, title, description, actionLabel, onAction }: {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  actionLabel: string;
+  onAction: () => void;
+}) {
+  return (
+    <div className="flex items-start gap-3 rounded-md border border-dashed border-border bg-card p-4 sm:gap-4 sm:p-6">
+      <span className="grid size-9 shrink-0 place-items-center rounded-md border border-border bg-muted text-muted-foreground">
+        <Icon aria-hidden="true" className="size-4" />
+      </span>
+      <div className="min-w-0">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{description}</p>
+        <button type="button" onClick={onAction} className="button-secondary mt-3">{actionLabel}</button>
+      </div>
     </div>
   );
 }

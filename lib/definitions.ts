@@ -76,8 +76,6 @@ export const AnniversarySchema = z.object({
   description: z.string().max(1000).trim().optional().nullable(),
   date: z.string().transform((val) => new Date(val)),
   listId: z.string().uuid({ message: 'A valid list ID is required.' }),
-  isImportant: z.boolean().default(true),
-  reminderTime: z.enum(['12 AM', '8 AM']).default('8 AM'),
 });
 
 export type CreateAnniversaryInput = z.infer<typeof AnniversarySchema>;

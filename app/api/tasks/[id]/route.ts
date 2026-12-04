@@ -50,8 +50,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       if (!newList || newList.userId !== session.userId) {
         return NextResponse.json({ message: 'Invalid target list' }, { status: 403 });
       }
-      if (newList.type === 'anniversary') {
-        return NextResponse.json({ message: 'Cannot move tasks to a Special Dates list' }, { status: 400 });
+      if (newList.type === 'anniversary' || newList.type === 'routine') {
+        return NextResponse.json({ message: 'Tasks can only be moved to regular collections' }, { status: 400 });
       }
     }
 

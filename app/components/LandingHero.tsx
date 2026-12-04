@@ -1,380 +1,129 @@
-'use client';
-
 import Link from 'next/link';
-import {
-  ArrowRight, Check, Clock, Sun, Moon, Shield, Layers
-} from 'lucide-react';
-import { motion } from 'motion/react';
-import { motionTokens } from '@/lib/motionTokens';
-import { useState } from 'react';
+import { CalendarDays, Check, Circle, Flag, Folder, ListChecks } from 'lucide-react';
+import Brand from './Brand';
+import LandingEntrance from './LandingEntrance';
+import ThemeToggle from './ThemeToggle';
+import motion from './EntranceMotion.module.css';
 
-// Hero initial load entrance variants (<= 200ms snappy ease)
-const heroContainerVariants = {
-  hidden: { opacity: 0 },
-  visible: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.05,
-      delayChildren: 0.02,
-    },
-  },
-};
+const previewTasks = [
+  { name: 'Share weekly priorities', status: 'Done', done: true },
+  { name: 'Review project proposal', status: 'In progress', active: true },
+  { name: 'Book team planning session', status: 'Pending' },
+];
 
-const heroItemVariants = {
-  hidden: { opacity: 0, y: 10 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: {
-      duration: motionTokens.duration.slow,
-      ease: motionTokens.easing.smooth,
-    },
-  },
-};
+const features = [
+  { icon: Folder, title: 'Task collections', text: 'Separate work and personal tasks into lists, then find what you need with search and filters.' },
+  { icon: Flag, title: 'Priorities and due dates', text: 'Decide what needs attention first and see how much of each list is complete.' },
+  { icon: CalendarDays, title: 'Special dates', text: 'Keep birthdays and anniversaries in one place and see which date is coming up next.' },
+];
 
-// Incoming scroll reveal variants
-const scrollSectionVariants = {
-  hidden: { opacity: 0, y: 16 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: {
-      duration: motionTokens.duration.slow,
-      ease: motionTokens.easing.smooth,
-      staggerChildren: 0.06,
-    },
-  },
-};
-
-const scrollCardVariants = {
-  hidden: { opacity: 0, y: 12 },
-  visible: {
-    opacity: 1,
-    y: 0,
-    transition: {
-      duration: motionTokens.duration.slow,
-      ease: motionTokens.easing.smooth,
-    },
-  },
-};
-
-export default function LandingHero() {
-  const [isDark, setIsDark] = useState(() => {
-    if (typeof document !== 'undefined') {
-      return document.documentElement.classList.contains('dark');
-    }
-    return true;
-  });
-
-  const toggleTheme = () => {
-    if (isDark) {
-      document.documentElement.classList.remove('dark');
-      setIsDark(false);
-    } else {
-      document.documentElement.classList.add('dark');
-      setIsDark(true);
-    }
-  };
+export default function LandingHero({ isSignedIn }: { isSignedIn: boolean }) {
+  const primaryHref = isSignedIn ? '/dashboard' : '/signup';
 
   return (
-    <div className="relative min-h-[100dvh] flex flex-col bg-background text-foreground bg-dot-matrix antialiased selection:bg-accent selection:text-white">
-      {/* Top Navigation Bar */}
-      <header className="border-b border-border bg-background/80 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-12 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2 group">
-            <div className="h-6 w-6 rounded bg-primary text-primary-foreground flex items-center justify-center font-mono font-bold text-xs">
-              TF
-            </div>
-            <span className="text-sm font-semibold tracking-tight text-foreground">
-              TaskFlow
-            </span>
-            <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono border border-border text-muted-foreground">
-              v1.0
-            </span>
-          </Link>
-
+    <div className="flex min-h-dvh flex-col bg-background bg-dot-matrix">
+      <header className="border-b border-border bg-background/90">
+        <nav aria-label="Main navigation" className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 sm:px-8 lg:px-12">
+          <Brand />
           <div className="flex items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="p-1.5 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
-              aria-label="Toggle color theme"
-              title={isDark ? "Switch to light theme" : "Switch to dark theme"}
-            >
-              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
-
-            <Link
-              href="/login"
-              className="text-xs font-medium text-muted-foreground hover:text-foreground px-2.5 py-1 rounded transition-colors"
-            >
-              Sign In
-            </Link>
-            <Link
-              href="/signup"
-              className="inline-flex items-center justify-center rounded bg-primary text-primary-foreground hover:opacity-90 px-3 py-1 text-xs font-medium shadow-xs transition-opacity cursor-pointer pressable"
-            >
-              Get Started
-            </Link>
+            <ThemeToggle />
+            {isSignedIn ? (
+              <Link href={primaryHref} className="button-primary">Open workspace</Link>
+            ) : (
+              <>
+                <Link href="/login" className="inline-flex min-h-9 items-center rounded px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground sm:px-3">
+                  Sign in
+                </Link>
+                <Link href={primaryHref} className="button-primary max-[350px]:hidden">Get started</Link>
+              </>
+            )}
           </div>
-        </div>
+        </nav>
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-16 w-full space-y-20">
-        {/* Hero Section */}
-        <motion.div
-          variants={heroContainerVariants}
-          initial="hidden"
-          animate="visible"
-          className="space-y-12"
-        >
-          {/* Main Hero Header - Left Aligned Studio Layout */}
-          <div className="max-w-3xl space-y-4">
-            <motion.div
-              variants={heroItemVariants}
-              className="inline-flex items-center gap-2 px-2.5 py-1 rounded border border-border bg-card/60 text-xs font-mono text-muted-foreground"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              <span>Engineered with Next.js Turbopack & tweakcn tokens</span>
-            </motion.div>
-
-            <motion.h1
-              variants={heroItemVariants}
-              className="text-3xl sm:text-5xl lg:text-6xl font-semibold tracking-tight text-foreground leading-[1.08]"
-            >
-              High-velocity task control.
-              <br />
-              <span className="text-muted-foreground font-normal">
-                Engineered for deep focus.
-              </span>
-            </motion.h1>
-
-            <motion.p
-              variants={heroItemVariants}
-              className="text-sm sm:text-base text-muted-foreground leading-relaxed max-w-xl"
-            >
-              A keyboard-first workspace combining high-density task pipelines, recurring anniversary reminders, and relational PostgreSQL integrity.
-            </motion.p>
-
-            <motion.div
-              variants={heroItemVariants}
-              className="pt-2 flex flex-wrap items-center gap-3"
-            >
-              <Link
-                href="/signup"
-                className="inline-flex items-center gap-2 rounded bg-primary text-primary-foreground hover:opacity-90 px-4 py-2 text-xs sm:text-sm font-medium shadow-xs pressable"
-              >
-                Start Free Workspace
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-              <Link
-                href="/login"
-                className="inline-flex items-center gap-2 rounded border border-border bg-card hover:bg-muted text-foreground px-4 py-2 text-xs sm:text-sm font-medium transition-colors"
-              >
-                Sign In
-                <span className="text-[11px] font-mono text-muted-foreground border border-border px-1 rounded">↵</span>
-              </Link>
-            </motion.div>
-          </div>
-
-          {/* Studio Interactive Mock Preview - Sharp Technical Card */}
-          <motion.div
-            variants={heroItemVariants}
-            className="rounded-md border border-border bg-card shadow-xs overflow-hidden"
-          >
-            {/* Window Command Bar */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-muted/40 font-mono text-xs text-muted-foreground">
-              <div className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-zinc-400 dark:bg-zinc-600" />
-                <span className="h-2 w-2 rounded-full bg-zinc-400 dark:bg-zinc-600" />
-                <span className="h-2 w-2 rounded-full bg-zinc-400 dark:bg-zinc-600" />
-                <span className="ml-2 text-foreground font-medium text-[11px]">taskflow://workspace/sprint-q4</span>
-              </div>
-              <div className="flex items-center gap-3 text-[11px]">
-                <span className="tabular-nums font-mono">3 Tasks Active</span>
-                <span className="text-border">·</span>
-                <span className="text-accent font-semibold">66% Done</span>
-              </div>
-            </div>
-
-            {/* Task Table List View */}
-            <div className="divide-y divide-border">
-              {/* Row 1 - Completed */}
-              <div className="flex items-center justify-between px-4 py-2.5 hover:bg-muted/30 transition-colors">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-4 w-4 rounded bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                    <Check className="h-2.5 w-2.5 stroke-[3]" />
-                  </div>
-                  <span className="text-xs font-mono text-muted-foreground line-through truncate">
-                    TF-101: Configure tweakcn theme tokens & strict zinc palette
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
-                  <span className="px-1.5 py-0.5 rounded border border-border text-muted-foreground">
-                    Done
-                  </span>
-                  <span className="text-muted-foreground hidden sm:inline tabular-nums">14:00</span>
-                </div>
-              </div>
-
-              {/* Row 2 - Active / In Progress with Accent */}
-              <div className="flex items-center justify-between px-4 py-2.5 bg-muted/20 hover:bg-muted/40 transition-colors">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-4 w-4 rounded border border-accent flex items-center justify-center shrink-0 text-accent">
-                    <Clock className="h-2.5 w-2.5" />
-                  </div>
-                  <span className="text-xs font-mono text-foreground font-medium truncate">
-                    TF-102: Refactor UI hierarchy with Linear & Raycast standards
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
-                  <span className="px-1.5 py-0.5 rounded bg-accent/10 border border-accent/30 text-accent font-semibold">
-                    In Progress
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded border border-rose-500/30 text-rose-500 font-semibold">
-                    High
-                  </span>
-                </div>
-              </div>
-
-              {/* Row 3 - Pending */}
-              <div className="flex items-center justify-between px-4 py-2.5 hover:bg-muted/30 transition-colors">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="h-4 w-4 rounded border border-border shrink-0" />
-                  <span className="text-xs font-mono text-foreground truncate">
-                    TF-103: Review automated anniversary email reminders cron
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
-                  <span className="px-1.5 py-0.5 rounded border border-border text-muted-foreground">
-                    Pending
-                  </span>
-                  <span className="text-muted-foreground hidden sm:inline tabular-nums">Tomorrow</span>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
-
-        {/* Scroll Section 1: Core Architecture Pillars */}
-        <motion.section
-          variants={scrollSectionVariants}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: '-40px' }}
-          className="space-y-4"
-        >
-          <div className="flex items-center justify-between border-b border-border pb-3">
-            <div>
-              <span className="text-xs font-mono uppercase tracking-wider text-accent font-semibold">
-                Architecture
-              </span>
-              <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
-                Engineered for maximum signal, zero noise
-              </h2>
-            </div>
-            <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono text-muted-foreground">
-              <Layers className="h-3.5 w-3.5 text-accent" />
-              <span>3 Core Pillars</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <motion.div
-              variants={scrollCardVariants}
-              className="rounded-md border border-border bg-card p-4 space-y-2.5 hover:border-accent/40 transition-colors"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono text-muted-foreground uppercase tracking-wider">01 / Organization</span>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-border text-muted-foreground">Collections</span>
-              </div>
-              <h3 className="text-sm font-semibold tracking-tight text-foreground">
-                Zero-Friction Workspaces
-              </h3>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Separate tasks by client, project, or context with instant inline switching and realtime status badges.
-              </p>
-            </motion.div>
-
-            <motion.div
-              variants={scrollCardVariants}
-              className="rounded-md border border-border bg-card p-4 space-y-2.5 hover:border-accent/40 transition-colors"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono text-muted-foreground uppercase tracking-wider">02 / Automation</span>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-accent/40 text-accent">Scheduler</span>
-              </div>
-              <h3 className="text-sm font-semibold tracking-tight text-foreground">
-                Anniversary & Chrono Engine
-              </h3>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Special dates engine calculating exact day countdowns with automated scheduled email triggers.
-              </p>
-            </motion.div>
-
-            <motion.div
-              variants={scrollCardVariants}
-              className="rounded-md border border-border bg-card p-4 space-y-2.5 hover:border-accent/40 transition-colors"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono text-muted-foreground uppercase tracking-wider">03 / Security</span>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-border text-muted-foreground">Relational</span>
-              </div>
-              <h3 className="text-sm font-semibold tracking-tight text-foreground">
-                Encrypted Auth & DAL
-              </h3>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Relational Prisma schemas, bcrypt password hashing, and tamper-proof JWT cookies for strict data privacy.
-              </p>
-            </motion.div>
-          </div>
-        </motion.section>
-
-        {/* Scroll Section 4: Bottom Call-To-Action Ribbon */}
-        <motion.section
-          variants={scrollSectionVariants}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: '-40px' }}
-          className="rounded-md border border-border bg-card p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
-        >
-          <div className="space-y-1 max-w-lg">
-            <div className="flex items-center gap-2 text-xs font-mono text-accent">
-              <Shield className="h-3.5 w-3.5" />
-              <span>Free Forever for Personal Workspaces</span>
-            </div>
-            <h3 className="text-lg sm:text-xl font-semibold tracking-tight text-foreground">
-              Ready to streamline your daily operations?
-            </h3>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              Launch your workspace in seconds with automated reminders and dense task management.
+      <LandingEntrance>
+        <section className="grid items-center gap-9 py-12 sm:py-16 lg:grid-cols-[0.9fr_1.1fr] lg:gap-12 lg:py-21">
+          <div data-landing-entrance className={`max-w-xl ${motion.intro}`}>
+            <p className="mb-4 flex items-center gap-2 text-sm font-medium text-muted-foreground">
+              <ListChecks aria-hidden="true" className="size-4" />
+              A workspace for tasks and dates
             </p>
-          </div>
-
-          <div className="flex items-center gap-2.5 shrink-0 w-full sm:w-auto">
-            <Link
-              href="/signup"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded bg-primary text-primary-foreground hover:opacity-90 px-4 py-2 text-xs font-medium shadow-xs pressable"
-            >
-              Get Started Now
-              <ArrowRight className="h-3.5 w-3.5" />
+            <h1 className="text-[clamp(2.5rem,5.15vw,4.75rem)] leading-[1.05] font-semibold tracking-[-0.062em]">
+              Keep track of what matters.
+            </h1>
+            <p className="mt-5 max-w-[36ch] text-base leading-relaxed text-muted-foreground">
+              Organize daily tasks, see what’s due, and keep track of birthdays and anniversaries.
+            </p>
+            <Link href={primaryHref} className="button-primary mt-7 min-h-11 px-4">
+              {isSignedIn ? 'Open workspace' : 'Create an account'}
             </Link>
           </div>
-        </motion.section>
-      </main>
 
-      {/* Footer - Minimal Studio Layout */}
-      <footer className="border-t border-border py-6 px-4 sm:px-6">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs font-mono text-muted-foreground">
-          <div>
-            &copy; {new Date().getFullYear()} TaskFlow Inc. Built for technical focus.
-          </div>
-          <div className="flex items-center gap-4">
-            <Link href="/login" className="hover:text-foreground transition-colors">Workspace</Link>
-            <Link href="/signup" className="hover:text-foreground transition-colors">Register</Link>
-          </div>
-        </div>
+          <figure data-landing-entrance className={`min-w-0 overflow-hidden rounded-md border border-border bg-card ${motion.preview}`} aria-label="Example Planforio workspace">
+            <figcaption className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-3 text-sm sm:px-5">
+              <span className="flex items-center gap-2 font-medium">
+                <ListChecks aria-hidden="true" className="size-4 text-muted-foreground" />
+                Workspace preview
+              </span>
+              <span className="font-mono text-xs text-muted-foreground">Sample data</span>
+            </figcaption>
+            <div className="grid sm:grid-cols-[8rem_minmax(0,1fr)] xl:grid-cols-[9.5rem_minmax(0,1fr)]">
+              <div className="flex flex-wrap gap-1 border-b border-border bg-background/50 p-2.5 sm:block sm:border-r sm:border-b-0 sm:p-3">
+                <div className="hidden px-2 py-2 text-xs font-medium text-muted-foreground sm:block">Collections</div>
+                <div className="flex items-center gap-2 rounded bg-accent/10 px-2 py-2 text-sm font-medium text-foreground max-[360px]:gap-1.5 max-[360px]:px-1.5 max-[360px]:text-xs">
+                  <Folder aria-hidden="true" className="size-4 shrink-0 text-accent" /> Work
+                </div>
+                <div className="flex items-center gap-2 rounded px-2 py-2 text-sm text-muted-foreground max-[360px]:gap-1.5 max-[360px]:px-1.5 max-[360px]:text-xs sm:mt-1">
+                  <Folder aria-hidden="true" className="size-4 shrink-0" /> Personal
+                </div>
+                <div className="flex items-center gap-2 rounded px-2 py-2 text-sm text-muted-foreground max-[360px]:gap-1.5 max-[360px]:px-1.5 max-[360px]:text-xs sm:mt-5">
+                  <CalendarDays aria-hidden="true" className="size-4 shrink-0" /> Special dates
+                </div>
+              </div>
+              <div className="min-w-0 p-3.5 sm:p-4 xl:p-5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-xl font-semibold tracking-tight">Work</p>
+                  <p className="text-xs font-mono tabular-nums text-muted-foreground">1 of 3 done</p>
+                </div>
+                <div className="my-3 h-1 rounded bg-muted">
+                  <div className="h-full w-1/3 rounded bg-accent" />
+                </div>
+                <ul className="divide-y divide-border rounded-md border border-border">
+                  {previewTasks.map(({ name, status, done, active }) => (
+                    <li key={name} className="flex min-h-13 items-center gap-2.5 px-2.5 py-2.5 sm:px-3">
+                      <span className={`grid size-4 shrink-0 place-items-center rounded border ${done ? 'border-accent bg-accent text-accent-foreground' : active ? 'border-accent/70 text-accent' : 'border-muted-foreground/50'}`}>
+                        {done && <Check aria-hidden="true" className="size-3" />}
+                        {active && <Circle aria-hidden="true" className="size-1.5 fill-current" />}
+                      </span>
+                      <span className={`min-w-0 flex-1 text-sm leading-snug ${done ? 'text-muted-foreground line-through' : 'font-medium'}`}>{name}</span>
+                      <span className={`shrink-0 text-xs ${active ? 'font-medium text-foreground dark:text-accent' : 'text-muted-foreground'}`}>{status}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+                  <span className="flex min-w-0 items-center gap-2"><CalendarDays aria-hidden="true" className="size-4 shrink-0" /> Next special date</span>
+                  <span className="text-right text-foreground">Team anniversary</span>
+                </div>
+              </div>
+            </div>
+          </figure>
+        </section>
+
+        <section data-landing-entrance aria-label="Planforio features" className={`grid divide-y divide-border border-y border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0 ${motion.features}`}>
+          {features.map(({ icon: Icon, title, text }) => (
+            <div key={title} className="py-5 sm:px-4 sm:first:pl-0 sm:last:pr-0 lg:px-6">
+              <h2 className="flex items-center gap-2.5 text-sm font-semibold tracking-tight">
+                <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                {title}
+              </h2>
+              <p className="mt-2 max-w-xs text-sm leading-relaxed text-muted-foreground">{text}</p>
+            </div>
+          ))}
+        </section>
+      </LandingEntrance>
+
+      <footer className="mx-auto flex w-full max-w-7xl items-center gap-3 px-5 py-6 text-xs text-muted-foreground sm:px-8 lg:px-12">
+        <Link href="/" className="rounded font-medium text-foreground">Planforio</Link>
       </footer>
     </div>
   );

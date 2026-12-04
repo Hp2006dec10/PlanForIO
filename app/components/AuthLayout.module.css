@@ -1,0 +1,37 @@
+/* Keep account actions in view when the window has little vertical space. */
+@media (max-height: 32rem) {
+  .header {
+    height: 2.75rem;
+  }
+
+  .content {
+    padding-block: 0.5rem;
+  }
+
+  .card {
+    padding: 0.75rem;
+  }
+
+  .heading {
+    margin-bottom: 0.625rem;
+  }
+
+  .form {
+    gap: 0.5rem;
+  }
+
+  .form :global(.field-label),
+  .passwordLabel {
+    margin-bottom: 0.25rem;
+  }
+
+  .form :global(.field-control),
+  .form :global(.button-primary) {
+    min-height: 2.25rem;
+  }
+
+  .footer {
+    margin-top: 0.5rem;
+    padding-top: 0.5rem;
+  }
+}
