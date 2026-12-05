@@ -1,10 +1,19 @@
-# Planforio 🚀
+# Planforio
 
-The native React Native frontend lives in [`mobile/`](mobile/README.md). It follows the web app's mobile layout and connects to this same Next.js backend. See its README for phone, emulator, session, and verification instructions.
+Planforio brings tasks, repeating routines, and important personal dates into one workspace. Use it to plan work and personal commitments, track recurring activities, and see what needs attention next. It includes a responsive web application and a native mobile application for Android and iOS, with light and dark themes.
 
-Planforio is a premium, high-aesthetic, tab-based task management application built using **Next.js**, **Tailwind CSS**, and **Prisma ORM** with a **PostgreSQL** database. It features secure email authentication utilizing secure One-Time Passwords (OTPs) and a responsive, modern light-theme user interface.
+## Why use Planforio?
 
-## ✨ Features
+- **Keep daily planning together.** Manage work lists, personal tasks, routines, birthdays, and anniversaries in one place.
+- **Find your next priority.** Due dates, times, priorities, statuses, search, and filters help you focus on the tasks that need attention.
+- **Make recurring activities easier to track.** Schedule exercise, study sessions, plant care, or monthly payments, then record each completion.
+- **Adapt routines to real life.** Keep a fixed schedule, postpone an unfinished occurrence, or leave it overdue until completed. Set an end date or a completion target when needed.
+- **Review your progress.** Routine history and monthly calendars show completed, missed, and upcoming occurrences, with totals and completion rates.
+- **Plan from your computer or phone.** The web and native mobile applications connect to the same account and backend.
+
+The native React Native / Expo frontend lives in `mobile/`. Its README covers phone and emulator setup, sessions, and verification. [Mobile setup instructions](mobile/README.md)
+
+## Features
 
 - **Dynamic Task Boards**: Create and organize custom task **Lists** (e.g., Work, Personal, Shopping).
 - **Task Customization**:
@@ -12,7 +21,7 @@ Planforio is a premium, high-aesthetic, tab-based task management application bu
   - Set Priority levels (`low`, `medium`, `high`) and Status tags (`pending`, `in_progress`, `completed`).
   - Search and filter tasks instantaneously.
 - **Special Dates**: Track annual dates such as birthdays and anniversaries, with a countdown to each next occurrence.
-- **Routine**: Schedule daily, weekly, or monthly occurrences, including multiple times per day. Run indefinitely, until an end date, or until a completion target. Choose missed, flexible postponement, or overdue behavior; track each occurrence and its history.
+- **Routines** — Schedule daily, weekly, or monthly occurrences. Choose All day or specific times, with one shared time setting across selected weekdays. Run indefinitely, until an end date, or until a completion target. Choose missed, flexible postponement, or overdue behavior, and review each occurrence in Today, Upcoming, History, and Schedules.
 - **Secure Email Authentication (OTP)**:
   - Sign up/Register with email confirmation.
   - A secure, 6-digit hashed OTP is sent to the user's inbox on signup, login-unverified, and password resets.
