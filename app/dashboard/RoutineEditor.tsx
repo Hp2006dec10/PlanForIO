@@ -30,8 +30,7 @@ export default function RoutineEditor({ routine, saving, error, onSave, onClose 
   const [name, setName] = useState(routine?.name ?? '');
   const [notes, setNotes] = useState(routine?.notes ?? '');
   const [localError, setLocalError] = useState('');
-  const [selectedDay, setSelectedDay] = useState<number>();
-  const day = rule.slots.find(slot => slot.day === selectedDay) ?? rule.slots[0];
+  const day = rule.slots[0];
   const zones = [...new Set(['UTC', localZone, rule.timeZone, ...Intl.supportedValuesOf('timeZone')])];
   const parsedRule = routineRuleSchema.safeParse(rule);
 
@@ -42,7 +41,6 @@ export default function RoutineEditor({ routine, saving, error, onSave, onClose 
 
   function changeFrequency(frequency: RoutineRule['frequency']) {
     const index = frequency !== 'weekly' ? 0 : (rule.startDate ? weekdayIndex(rule.startDate) : 0);
-    setSelectedDay(index);
     setLocalError('');
     setRule(previous => ({
       ...previous, frequency, interval: Math.min(previous.interval, frequency === 'daily' ? 365 : 52),
@@ -55,13 +53,12 @@ export default function RoutineEditor({ routine, saving, error, onSave, onClose 
     if (rule.slots.some(slot => slot.day === index)) {
       setField('slots', rule.slots.filter(slot => slot.day !== index));
     } else {
-      setSelectedDay(index);
-      setField('slots', [...rule.slots, { day: index, times: [''] }].sort((a, b) => a.day - b.day));
+      setField('slots', [...rule.slots, { day: index, times: day?.times ?? [''] }].sort((a, b) => a.day - b.day));
     }
   }
 
   function setTimes(times: string[]) {
-    setField('slots', rule.slots.map(slot => slot.day === day?.day ? { ...slot, times } : slot));
+    setField('slots', rule.slots.map(slot => ({ ...slot, times })));
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -172,10 +169,8 @@ export default function RoutineEditor({ routine, saving, error, onSave, onClose 
       {day && (
         <fieldset className="space-y-2">
           <legend className="field-label">Occurrence times</legend>
-          {rule.frequency === 'weekly' && rule.slots.length > 1 && (
-            <FilterSelect label="Day to edit times for" value={String(day.day)} onChange={value => setSelectedDay(Number(value))}
-              options={rule.slots.map(slot => ({ value: String(slot.day), label: weekdays[slot.day] }))} />
-          )}
+          {rule.frequency === 'weekly' && rule.slots.some(slot => JSON.stringify(slot.times) !== JSON.stringify(day.times)) &&
+            <p className="text-xs text-muted-foreground">This routine has different times by day. Changing All day or the times below applies the new setting to every selected day.</p>}
           <label className="flex min-h-8 items-center gap-2 text-sm">
             <input type="checkbox" className="size-4 accent-accent" checked={day.times[0] === ''} onChange={event => setTimes([event.target.checked ? '' : '09:00'])} />
             All day

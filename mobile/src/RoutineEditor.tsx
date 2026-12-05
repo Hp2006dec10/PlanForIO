@@ -30,7 +30,7 @@ export default function RoutineEditor({ routine, onSave, onClose }: {
     ...rule, slots: rule.slots.map(slot => slot.times.length ? slot : { ...slot, times: [''] }),
   } });
   function field<K extends keyof RoutineRule>(key: K, value: RoutineRule[K]) { setRule(prev => ({ ...prev, [key]: value })); }
-  function setTimes(day: number, times: string[]) { field('slots', rule.slots.map(slot => slot.day === day ? { ...slot, times } : slot)); }
+  function setTimes(times: string[]) { field('slots', rule.slots.map(slot => ({ ...slot, times }))); }
   async function save() {
     if (pending.current) return;
     if (hasBlankTime) return setError('Enter a time or turn on All day.');
@@ -60,24 +60,25 @@ export default function RoutineEditor({ routine, onSave, onClose }: {
     </View>
     {rule.frequency === 'weekly' && <View style={{ gap: 8 }}><Txt bold>Repeat on</Txt><View style={[s.row, { gap: 4 }]}>{weekdays.map((day, index) => {
       const selected = rule.slots.some(slot => slot.day === index);
-      return <Pressable key={day} accessibilityRole="checkbox" accessibilityLabel={day} accessibilityState={{ checked: selected }} onPress={() => field('slots', selected ? rule.slots.filter(slot => slot.day !== index) : [...rule.slots, { day: index, times: [] }].sort((a, b) => a.day - b.day))}
+      return <Pressable key={day} accessibilityRole="checkbox" accessibilityLabel={day} accessibilityState={{ checked: selected }} onPress={() => field('slots', selected ? rule.slots.filter(slot => slot.day !== index) : [...rule.slots, { day: index, times: rule.slots[0]?.times ?? [] }].sort((a, b) => a.day - b.day))}
         style={[s.flex, { minHeight: 40, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 4, borderColor: selected ? colors.accent : colors.border }]}><Txt size={12} numberOfLines={1}>{day}</Txt></Pressable>;
     })}</View></View>}
-    {rule.slots.map(slot => {
+    {rule.frequency === 'weekly' && rule.slots.some(slot => JSON.stringify(slot.times) !== JSON.stringify(rule.slots[0]?.times)) &&
+      <Txt muted size={12}>This routine has different times by day. Changing All day or the times below applies the new setting to every selected day.</Txt>}
+    {rule.slots.slice(0, 1).map(slot => {
       const allDay = slot.times.length === 0;
-      const day = rule.frequency === 'weekly' ? weekdays[slot.day] : null;
       return <View key={slot.day} style={{ gap: 8 }}>
-        <View style={s.between}><Txt medium>{day ? `${day} all day` : 'All day'}</Txt>
-          <Switch accessibilityLabel={day ? `${day} all day` : 'All day'} value={allDay}
+        <View style={s.between}><Txt medium>All day</Txt>
+          <Switch accessibilityLabel="All day" value={allDay}
             trackColor={{ false: colors.border, true: colors.accent }} thumbColor={allDay ? colors.background : colors.foreground}
             {...(Platform.OS === 'web' ? { activeThumbColor: colors.background } : {})}
-            ios_backgroundColor={colors.border} onValueChange={value => setTimes(slot.day, value ? [] : ['09:00'])} />
+            ios_backgroundColor={colors.border} onValueChange={value => setTimes(value ? [] : ['09:00'])} />
         </View>
-        {slot.times.map((time, index) => <View key={index} style={s.row}><View style={s.flex}><Field label={`Time ${index + 1}`} value={time} placeholder="HH:mm" autoCapitalize="none" onChangeText={value => setTimes(slot.day, slot.times.map((t, i) => i === index ? value : t))} /></View>
-          {slot.times.length > 1 && <IconButton icon={X} label="Remove time" onPress={() => setTimes(slot.day, slot.times.filter((_, i) => i !== index))} />}</View>)}
+        {slot.times.map((time, index) => <View key={index} style={s.row}><View style={s.flex}><Field label={`Time ${index + 1}`} value={time} placeholder="HH:mm" autoCapitalize="none" onChangeText={value => setTimes(slot.times.map((t, i) => i === index ? value : t))} /></View>
+          {slot.times.length > 1 && <IconButton icon={X} label="Remove time" onPress={() => setTimes(slot.times.filter((_, i) => i !== index))} />}</View>)}
         {!allDay && slot.times.length < 12 && rule.skipBehavior !== 'postpone' && <Button icon={Plus} onPress={() => {
           const next = hourOptions.find(time => !slot.times.includes(time));
-          if (next) setTimes(slot.day, [...slot.times, next]);
+          if (next) setTimes([...slot.times, next]);
         }}>Add time</Button>}
       </View>;
     })}
