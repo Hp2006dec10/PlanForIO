@@ -1,6 +1,6 @@
 import 'server-only';
 import { SignJWT, jwtVerify } from 'jose';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { SessionPayload } from './definitions';
 
 const secretKey = process.env.SESSION_SECRET || 'fallback-secret-for-dev-only-change-this-now';
@@ -37,6 +37,17 @@ export async function createSession(userId: string) {
     sameSite: 'lax',
     path: '/',
   });
+  return session;
+}
+
+// Native clients store the same signed session in the OS secure credential store.
+export async function getRequestSession() {
+  const authorization = (await headers()).get('authorization');
+  if (authorization) {
+    const match = /^Bearer (\S+)$/i.exec(authorization);
+    return match ? decrypt(match[1]) : null;
+  }
+  return decrypt((await cookies()).get('session')?.value);
 }
 
 export async function deleteSession() {

@@ -1,5 +1,7 @@
 # Planforio 🚀
 
+The native React Native frontend lives in [`mobile/`](mobile/README.md). It follows the web app's mobile layout and connects to this same Next.js backend. See its README for phone, emulator, session, and verification instructions.
+
 Planforio is a premium, high-aesthetic, tab-based task management application built using **Next.js**, **Tailwind CSS**, and **Prisma ORM** with a **PostgreSQL** database. It features secure email authentication utilizing secure One-Time Passwords (OTPs) and a responsive, modern light-theme user interface.
 
 ## ✨ Features

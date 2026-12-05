@@ -1,18 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { decrypt } from '@/lib/session';
+import { getRequestSession } from '@/lib/session';
 import { prisma } from '@/lib/db';
 import { ListSchema } from '@/lib/definitions';
+import { ensureBuiltInLists } from '@/lib/collections';
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
-    const cookie = (await cookies()).get('session')?.value;
-    const session = await decrypt(cookie);
+    const session = await getRequestSession();
 
     if (!session?.userId) {
       return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
     }
 
+    await ensureBuiltInLists(session.userId);
     const lists = await prisma.list.findMany({
       where: { userId: session.userId },
       include: {
@@ -35,8 +35,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const cookie = (await cookies()).get('session')?.value;
-    const session = await decrypt(cookie);
+    const session = await getRequestSession();
 
     if (!session?.userId) {
       return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });

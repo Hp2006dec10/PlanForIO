@@ -74,8 +74,10 @@ export async function POST(request: NextRequest) {
     });
 
     // Create session
-    await createSession(user.id);
-    return NextResponse.json({ success: true });
+    const token = await createSession(user.id);
+    return NextResponse.json({ success: true,
+      ...(request.headers.get('x-planforio-client') === 'native' ? { token } : {}),
+    }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('OTP Verification error:', error);
     return NextResponse.json({

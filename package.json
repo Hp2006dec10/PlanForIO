@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "mobile": "npm --prefix mobile start",
+    "test:mobile-session": "node --test tests/mobile-session.test.cjs",
     "test:routines": "node --test tests/routines.test.cjs tests/routine-actions.test.cjs",
     "predev": "prisma generate",
     "dev": "next dev",

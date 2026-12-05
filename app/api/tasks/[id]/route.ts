@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { decrypt } from '@/lib/session';
+import { getRequestSession } from '@/lib/session';
 import { prisma } from '@/lib/db';
 import { TaskSchema } from '@/lib/definitions';
 
@@ -12,8 +11,7 @@ const UpdateTaskSchema = TaskSchema.partial();
 
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
-    const cookie = (await cookies()).get('session')?.value;
-    const session = await decrypt(cookie);
+    const session = await getRequestSession();
 
     if (!session?.userId) {
       return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
@@ -69,8 +67,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
-    const cookie = (await cookies()).get('session')?.value;
-    const session = await decrypt(cookie);
+    const session = await getRequestSession();
 
     if (!session?.userId) {
       return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });

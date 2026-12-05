@@ -1,13 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { decrypt } from '@/lib/session';
+import { getRequestSession } from '@/lib/session';
 import { prisma } from '@/lib/db';
 import { TaskSchema } from '@/lib/definitions';
 
 export async function POST(request: NextRequest) {
   try {
-    const cookie = (await cookies()).get('session')?.value;
-    const session = await decrypt(cookie);
+    const session = await getRequestSession();
 
     if (!session?.userId) {
       return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
