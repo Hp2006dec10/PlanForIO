@@ -123,7 +123,7 @@ export default function LandingHero({ isSignedIn }: { isSignedIn: boolean }) {
       </LandingEntrance>
 
       <footer className="mx-auto flex w-full max-w-7xl items-center gap-3 px-5 py-6 text-xs text-muted-foreground sm:px-8 lg:px-12">
-        <Link href="/" className="rounded font-medium text-foreground">Planforio</Link>
+        <Brand />
       </footer>
     </div>
   );
