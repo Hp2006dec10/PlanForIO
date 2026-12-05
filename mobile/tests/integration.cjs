@@ -1,0 +1,134 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Run the native web renderer against the real local Next.js backend. */
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { mkdirSync } = require('node:fs');
+const { createRequire } = require('node:module');
+const { resolve } = require('node:path');
+const { chromium, expect } = require('@playwright/test');
+const rootRequire = createRequire(resolve(__dirname, '../../package.json'));
+rootRequire('dotenv').config({ path: resolve(__dirname, '../../.env'), quiet: true });
+const { PrismaClient } = rootRequire('@prisma/client');
+const { PrismaPg } = rootRequire('@prisma/adapter-pg');
+const bcrypt = rootRequire('bcryptjs');
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+const backend = 'http://127.0.0.1:3000';
+const userId = randomUUID();
+const email = `mobile-check-${userId}@example.invalid`;
+const password = randomUUID() + '9';
+
+(async () => {
+  let browser;
+  let created = false;
+  try {
+    await prisma.user.create({ data: { id: userId, name: 'Mobile Preview', email, password: await bcrypt.hash(password, 10), isVerified: true,
+      lists: { create: { name: 'Personal', type: 'regular' } } } });
+    created = true;
+    console.log('Created isolated test account.');
+    browser = await chromium.launch();
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    // The browser preview uses a test-only transport bridge; native fetch has no CORS restriction.
+    await context.route(backend + '/api/**', async route => {
+      const request = route.request();
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const headers = { ...request.headers() }; delete headers.cookie;
+      const response = await fetch(request.url(), { method: request.method(), headers, ...(request.postData() ? { body: request.postData() } : {}) });
+      await route.fulfill({ status: response.status, headers: { ...cors, 'content-type': 'application/json' }, body: await response.text() });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    mkdirSync(resolve(__dirname, '../artifacts'), { recursive: true });
+    await page.goto('http://localhost:8081', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.getByText('Sign in to Planforio', { exact: true }).waitFor({ timeout: 60000 });
+    await page.screenshot({ path: resolve(__dirname, '../artifacts/login.png') });
+    await page.getByLabel('Email address', { exact: true }).fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'New task', exact: true }).waitFor({ timeout: 60000 });
+    await page.getByRole('button', { name: 'New task', exact: true }).click();
+    await page.getByLabel('Task name', { exact: true }).fill('Review mobile layout');
+    await page.getByLabel('Description (optional)', { exact: true }).fill('Check spacing and responsive behavior.');
+    await page.getByRole('button', { name: 'Create task', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Mark Review mobile layout complete', exact: true }).waitFor({ timeout: 30000 });
+    await page.screenshot({ path: resolve(__dirname, '../artifacts/dashboard-390.png') });
+    await page.getByRole('checkbox', { name: 'Mark Review mobile layout complete', exact: true }).click();
+    await expect(page.getByText('100%', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Search & filters', exact: true }).click();
+    await page.getByLabel('Search tasks', { exact: true }).fill('does not exist');
+    await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(page.getByText('No matching tasks', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await page.screenshot({ path: resolve(__dirname, '../artifacts/navigation.png') });
+    await page.getByRole('button', { name: 'Specials', exact: true }).click();
+    await page.getByRole('button', { name: 'Add date', exact: true }).click();
+    await page.getByLabel('Event name', { exact: true }).fill('Project anniversary');
+    await page.getByLabel('Date (YYYY-MM-DD)', { exact: true }).fill('2020-12-04');
+    await page.getByRole('button', { name: 'Add date', exact: true }).last().click();
+    await expect(page.getByText('Project anniversary', { exact: true })).toBeVisible();
+    await page.screenshot({ path: resolve(__dirname, '../artifacts/specials.png') });
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await page.getByRole('button', { name: 'Routine', exact: true }).click();
+    await page.getByRole('button', { name: 'Add routine', exact: true }).click();
+    await page.getByLabel('Routine name', { exact: true }).fill('Evening walk');
+    await page.getByRole('button', { name: 'Add routine', exact: true }).last().click();
+    await expect(page.getByText('Evening walk', { exact: true })).toBeVisible({ timeout: 30000 });
+    await page.getByRole('button', { name: 'Complete', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+    await page.screenshot({ path: resolve(__dirname, '../artifacts/routines.png') });
+    await page.getByRole('tab', { name: 'Schedules', exact: true }).click();
+    await page.getByRole('button', { name: 'Calendar', exact: true }).click();
+    await expect(page.getByText('Monthly activity', { exact: true })).toBeVisible();
+    await page.screenshot({ path: resolve(__dirname, '../artifacts/calendar.png') });
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await page.getByRole('button', { name: 'Personal', exact: true }).click();
+    const webLoginForPreview = await fetch(backend + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-planforio-client': 'native' }, body: JSON.stringify({ email, password }) });
+    const previewSession = await webLoginForPreview.json();
+    const webContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await webContext.addCookies([{ name: 'session', value: previewSession.token, domain: 'localhost', path: '/' }]);
+    const webPage = await webContext.newPage();
+    await webPage.goto('http://localhost:3000/dashboard', { waitUntil: 'networkidle', timeout: 60000 });
+    await webPage.getByText('Review mobile layout', { exact: true }).waitFor();
+    await webPage.screenshot({ path: resolve(__dirname, '../artifacts/web-dashboard-390.png') });
+    await webContext.close();
+    for (const size of [{ width: 320, height: 740 }, { width: 844, height: 390 }, { width: 768, height: 1024 }]) {
+      await page.setViewportSize(size);
+      await page.screenshot({ path: resolve(__dirname, `../artifacts/dashboard-${size.width}.png`) });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `no horizontal overflow at ${size.width}px`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Delete Review mobile layout', exact: true }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByText('Review mobile layout', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Delete Review mobile layout', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.getByText('No tasks yet', { exact: true })).toBeVisible();
+    assert.deepEqual(errors, []);
+    console.log('PASS: real backend sign-in, task create/complete/search/delete, specials, routines, calendar, and responsive screenshots.');
+
+    const unauthenticated = await fetch(backend + '/api/lists');
+    assert.equal(unauthenticated.status, 401);
+    const webLogin = await fetch(backend + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) });
+    const webBody = await webLogin.json();
+    assert.equal(webBody.success, true);
+    assert.equal(webBody.token, undefined, 'web login does not include native credentials');
+    const nativeLogin = await fetch(backend + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', 'x-planforio-client': 'native' }, body: JSON.stringify({ email, password }) });
+    const nativeBody = await nativeLogin.json();
+    assert.equal(typeof nativeBody.token, 'string');
+    const auth = { authorization: 'Bearer ' + nativeBody.token };
+    const me = await fetch(backend + '/api/auth/me', { headers: auth });
+    assert.equal((await me.json()).user.id, userId);
+    const collections = await (await fetch(backend + '/api/lists', { headers: auth })).json();
+    const specials = collections.lists.find(l => l.type === 'anniversary');
+    assert.equal(specials.anniversaries.length, 1);
+    assert.equal(collections.lists.filter(l => l.type === 'routine').length, 1);
+    console.log('PASS: native bearer auth, browser cookie response compatibility, and shared persisted data.');
+  } finally {
+    if (browser) await browser.close();
+    if (created) await prisma.user.delete({ where: { id: userId } });
+    await prisma.$disconnect();
+    console.log('Removed isolated test data.');
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

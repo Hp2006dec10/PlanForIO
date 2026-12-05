@@ -1,0 +1,19 @@
+import type { ExpoConfig } from 'expo/config';
+
+const config: ExpoConfig = {
+  name: 'Planforio', slug: 'planforio-mobile', version: '1.0.0',
+  scheme: 'planforio', orientation: 'default', userInterfaceStyle: 'automatic',
+  icon: './assets/icon.png',
+  ios: { supportsTablet: true, bundleIdentifier: 'com.planforio.mobile' },
+  android: {
+    package: 'com.planforio.mobile',
+    adaptiveIcon: {
+      backgroundColor: '#18181b',
+      foregroundImage: './assets/adaptive-icon.png',
+      monochromeImage: './assets/monochrome-icon.png',
+    },
+  },
+  web: { favicon: './assets/brand.png' },
+  plugins: ['expo-secure-store', 'expo-font', '@react-native-community/datetimepicker'],
+};
+export default config;
