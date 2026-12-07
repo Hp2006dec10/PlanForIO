@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Platform, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { X } from 'lucide-react-native';
-import { Button, Field, IconButton, Txt, s } from './ui';
+import { Button, Field, Txt, s } from './ui';
 
 export default function DateField({ label, value, onChange, time = false, optional = false, dateOnly = false }: {
   label: string; value: string; onChange: (value: string) => void; time?: boolean; optional?: boolean; dateOnly?: boolean;
@@ -18,7 +17,6 @@ export default function DateField({ label, value, onChange, time = false, option
     return <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
       <View style={s.flex}><Field label={label} value={day} placeholder="YYYY-MM-DD" onChangeText={next => onChange(next ? `${next}T${clock}` : '')} /></View>
       <View style={s.flex}><Field label="Due time" value={clock} placeholder="HH:mm" editable={!!day} onChangeText={next => onChange(`${day}T${next}`)} /></View>
-      {optional && !!value && <IconButton icon={X} compact label="Clear date" onPress={() => onChange('')} />}
     </View>;
   }
   if (Platform.OS === 'web') return <Field label={label + ' (YYYY-MM-DD)'}
@@ -27,7 +25,6 @@ export default function DateField({ label, value, onChange, time = false, option
     <View style={[s.row, { gap: 8 }]}>
       <View style={s.flex}><Button onPress={() => setMode('date')}>{value ? valid.toLocaleDateString() : 'Select date'}</Button></View>
       {time && <View style={s.flex}><Button disabled={!value} onPress={() => setMode('time')}>{value ? valid.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Select time'}</Button></View>}
-      {optional && !!value && <IconButton icon={X} compact label="Clear date" onPress={() => { setMode(null); onChange(''); }} />}
     </View>
     {mode && <DateTimePicker value={valid} mode={mode} display={Platform.OS === 'ios' ? 'spinner' : 'default'}
       onValueChange={(_, date) => {

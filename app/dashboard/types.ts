@@ -39,3 +39,7 @@ export interface UserInfo {
   email: string;
   isVerified: boolean;
 }
+
+export type TaskCounts = { total: number; completed: number; pending: number; highPriority: number };
+export type CollectionSummary = Omit<List, 'tasks'> & { taskCounts: TaskCounts };
+export type TaskPage = { tasks: Task[]; nextCursor: string | null };

@@ -1,10 +1,18 @@
 import { z } from 'zod';
-import { editRoutine, recordRoutineOutcome } from '@/lib/routines';
+import { deleteRoutine, editRoutine, recordRoutineOutcome } from '@/lib/routines';
 import { routineActionSchema, routineDetailsSchema } from '@/lib/routineSchedule';
 import { parseRoutineBody, routineResponse } from '../response';
 
 const editSchema = routineDetailsSchema.extend({ version: z.number().int().positive() });
 type Context = { params: Promise<{ id: string }> };
+
+export function DELETE(_request: Request, { params }: Context) {
+  return routineResponse(async userId => {
+    const { id } = await params;
+    await deleteRoutine(userId, id);
+    return { success: true };
+  });
+}
 
 export function PUT(request: Request, { params }: Context) {
   return routineResponse(async userId => {

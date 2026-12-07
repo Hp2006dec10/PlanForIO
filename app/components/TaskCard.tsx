@@ -89,7 +89,7 @@ export default function TaskCard({ task, onToggleStatus, onEdit, onDelete, mount
         onClick={() => onToggleStatus(task)}
         className="icon-button"
       >
-        <span className={`grid size-[18px] place-items-center rounded border ${isCompleted ? 'border-accent bg-accent text-accent-foreground' : isInProgress ? 'border-accent text-accent' : 'border-muted-foreground/60'}`}>
+        <span className={`grid size-[18px] place-items-center rounded-full border ${isCompleted ? 'border-accent bg-accent text-accent-foreground' : isInProgress ? 'border-accent text-accent' : 'border-muted-foreground/60'}`}>
           {isCompleted && <Check aria-hidden="true" className="size-3.5" />}
           {isInProgress && <Clock aria-hidden="true" className="size-3" />}
         </span>

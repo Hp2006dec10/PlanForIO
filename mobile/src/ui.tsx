@@ -56,7 +56,7 @@ export function IconButton({ icon: Icon, label, onPress, disabled, color, compac
   icon: LucideIcon; label: string; onPress: () => void; disabled?: boolean; color?: string; compact?: boolean;
 }) {
   const { colors } = useTheme();
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={event => { event.stopPropagation(); onPress(); }}
     hitSlop={compact ? 4 : 0} style={({ pressed }) => [s.iconButton, { minWidth: compact ? 32 : 36, opacity: disabled ? 0.4 : pressed ? 0.6 : 1 }]}>
     <Icon size={17} color={color ?? colors.secondary} strokeWidth={1.7} />
   </Pressable>;
@@ -67,7 +67,7 @@ export function Button({ children, onPress, primary = false, disabled = false, i
 }) {
   const { colors } = useTheme();
   const color = destructive ? colors.destructive : primary ? 'hsl(240,10%,4%)' : colors.foreground;
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={event => { event.stopPropagation(); onPress(); }}
     style={({ pressed }) => [s.button, { backgroundColor: primary ? colors.accent : colors.card,
       minHeight: primary ? 40 : 36, borderColor: primary ? colors.accent : colors.border, opacity: disabled ? 0.45 : pressed ? 0.7 : 1 }]}>
     {Icon && <Icon size={16} color={color} />}<Txt medium style={{ color }}>{children}</Txt>
@@ -122,8 +122,8 @@ export function Pattern() {
   </View>;
 }
 
-export function Sheet({ title, children, onClose, footer, drawer = false, fixedHeight = false }: {
-  title: string; children: ReactNode; onClose: () => void; footer?: ReactNode; drawer?: boolean; fixedHeight?: boolean;
+export function Sheet({ title, children, onClose, footer, headerAction, drawer = false, fixedHeight = false }: {
+  title: string; children: ReactNode; onClose: () => void; footer?: ReactNode; headerAction?: ReactNode; drawer?: boolean; fixedHeight?: boolean;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -164,7 +164,7 @@ export function Sheet({ title, children, onClose, footer, drawer = false, fixedH
           width: width >= 640 ? 520 : '100%', alignSelf: 'center', flexShrink: 1,
           height: fixedHeight ? '94%' : undefined, maxHeight: '94%', paddingBottom: insets.bottom,
           borderTopLeftRadius: 6, borderTopRightRadius: 6 }}>
-          <View style={[s.sheetHeading, { borderColor: colors.border }]}><Txt size={20} bold style={s.flex}>{title}</Txt><IconButton icon={X} label="Close dialog" onPress={onClose} /></View>
+          <View style={[s.sheetHeading, { borderColor: colors.border }]}><Txt size={20} bold style={s.flex}>{title}</Txt><View style={[s.row, { gap: 4 }]}>{headerAction}<IconButton icon={X} label="Close dialog" onPress={onClose} /></View></View>
           <ScrollView ref={body} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
             contentContainerStyle={{ padding: 20, gap: 16 }} style={fixedHeight ? s.flex : { flexShrink: 1 }}
             onFocus={() => {

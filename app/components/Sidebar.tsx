@@ -7,12 +7,12 @@ import { logoutAction } from '@/app/actions/logout';
 import Brand from '@/app/components/Brand';
 import motion from '@/app/components/EntranceMotion.module.css';
 import ThemeToggle from '@/app/components/ThemeToggle';
-import { List, UserInfo } from '../dashboard/types';
+import { CollectionSummary, UserInfo } from '../dashboard/types';
 import { useAppMessage } from './AppMessageProvider';
 
 interface SidebarProps {
   user: UserInfo;
-  lists: List[];
+  lists: CollectionSummary[];
   activeListId: string | null;
   setActiveListId: (id: string | null) => void;
   sidebarOpen: boolean;
@@ -90,13 +90,13 @@ export default function Sidebar({
   const builtInLists = lists.filter(list => list.type === 'anniversary' || list.type === 'routine')
     .sort((a, b) => a.type.localeCompare(b.type));
 
-  function listRow(list: List) {
+  function listRow(list: CollectionSummary) {
     const active = list.id === activeListId;
     const isDateList = list.type === 'anniversary';
     const isRoutine = list.type === 'routine';
     const count = isDateList
       ? list.anniversaries?.length ?? 0
-      : list.tasks.filter(task => task.status !== 'completed').length;
+      : list.taskCounts.pending;
     const Icon = isRoutine ? Repeat : isDateList ? CalendarDays : Folder;
 
     if (list.id === editingListId) {

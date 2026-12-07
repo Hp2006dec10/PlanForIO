@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import {
   AlertCircle, CalendarDays, ChevronRight, Folder, ListChecks, Menu, Plus, Search, X, type LucideIcon,
 } from 'lucide-react';
@@ -14,20 +14,30 @@ import TaskModal from '../components/TaskModal';
 import AnniversaryCard from '../components/AnniversaryCard';
 import AnniversaryFilters from '../components/AnniversaryFilters';
 import AnniversaryModal from '../components/AnniversaryModal';
-import { Task, List, UserInfo, Anniversary } from './types';
+import { Task, CollectionSummary, TaskPage, UserInfo, Anniversary } from './types';
 import RoutineCollection from './RoutineCollection';
+import { applyTaskCountChange, emptyTaskCounts, useTaskPages } from '@/lib/useTaskPages';
 
 interface DashboardClientProps {
   user: UserInfo;
-  initialLists: List[];
+  initialLists: CollectionSummary[];
 }
 
 const emptySubscribe = () => () => {};
 
+async function requestTaskPage(path: string, signal: AbortSignal): Promise<TaskPage> {
+  const response = await fetch(path, { signal });
+  if (!response.ok) throw new Error('Could not load tasks.');
+  return response.json();
+}
+
 export default function DashboardClient({ user, initialLists }: DashboardClientProps) {
   const { showConfirm } = useAppMessage();
   const pendingDeletions = useRef(new Set<string>());
-  const [lists, setLists] = useState<List[]>(initialLists);
+  const pendingToggles = useRef(new Set<string>());
+  const main = useRef<HTMLElement>(null);
+  const taskSentinel = useRef<HTMLDivElement>(null);
+  const [lists, setLists] = useState<CollectionSummary[]>(initialLists);
   const [selectedListId, setSelectedListId] = useState<string | null>(
     initialLists.length > 0 ? initialLists[0].id : null
   );
@@ -66,6 +76,22 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     return lists.find(list => list.id === selectedListId) ?? lists[0] ?? null;
   }, [lists, selectedListId]);
   const activeListId = activeList?.id ?? null;
+  const isAnniversaryActive = activeList?.type === 'anniversary';
+  const isRoutineActive = activeList?.type === 'routine';
+  const taskPages = useTaskPages(isAnniversaryActive || isRoutineActive ? undefined : activeList?.id, {
+    search: searchQuery, status: statusFilter, priority: priorityFilter, sort: sortBy, order: sortOrder,
+  }, requestTaskPage);
+  const { hasMore, loadMore } = taskPages;
+
+  useEffect(() => {
+    const target = taskSentinel.current;
+    if (!hasMore || !target) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) loadMore();
+    }, { root: main.current, rootMargin: '0px 0px 240px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, loadMore]);
 
   const deleteAfterConfirmation = async (endpoint: string, options: ConfirmOptions, failureMessage: string) => {
     if (pendingDeletions.current.has(endpoint)) return false;
@@ -112,7 +138,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       const data = await res.json();
 
       if (res.ok && data.success) {
-        setLists(prev => [...prev, data.list]);
+        setLists(prev => [...prev, { ...data.list, taskCounts: emptyTaskCounts }]);
         setSelectedListId(data.list.id);
         return true;
       } else {
@@ -210,20 +236,8 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       const data = await res.json();
 
       if (res.ok && data.success) {
-        setLists(prev => prev.map(l => {
-          if (l.id !== activeListId) return l;
-          if (editingTask) {
-            return {
-              ...l,
-              tasks: l.tasks.map(t => t.id === editingTask.id ? data.task : t)
-            };
-          } else {
-            return {
-              ...l,
-              tasks: [data.task, ...l.tasks]
-            };
-          }
-        }));
+        setLists(prev => applyTaskCountChange(prev, editingTask ?? undefined, data.task));
+        taskPages.saveTask(data.task, editingTask ?? undefined);
         setTaskModalOpen(false);
         return true;
       } else {
@@ -239,7 +253,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    const task = activeList?.tasks.find(item => item.id === taskId);
+    const task = taskPages.tasks.find(item => item.id === taskId);
     if (!task) return;
 
     const deleted = await deleteAfterConfirmation(`/api/tasks/${task.id}`, {
@@ -250,23 +264,16 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     }, 'Could not delete the task. Please try again.');
 
     if (deleted) {
-      setLists(previous => previous.map(list => list.id === task.listId
-        ? { ...list, tasks: list.tasks.filter(item => item.id !== task.id) }
-        : list));
+      setLists(previous => applyTaskCountChange(previous, task));
+      taskPages.updateTask(task);
     }
   };
 
   const handleToggleTaskStatus = async (task: Task) => {
+    if (pendingToggles.current.has(task.id)) return;
+    pendingToggles.current.add(task.id);
     const nextStatus = task.status === 'completed' ? 'pending' : 'completed';
-
-    // Optimistic Update
-    setLists(prev => prev.map(l => {
-      if (l.id !== task.listId) return l;
-      return {
-        ...l,
-        tasks: l.tasks.map(t => t.id === task.id ? { ...t, status: nextStatus } : t)
-      };
-    }));
+    setErrorMessage('');
 
     try {
       const res = await fetch(`/api/tasks/${task.id}`, {
@@ -276,25 +283,13 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       });
       const data = await res.json();
 
-      if (!res.ok || !data.success) {
-        // Rollback on failure
-        setLists(prev => prev.map(l => {
-          if (l.id !== task.listId) return l;
-          return {
-            ...l,
-            tasks: l.tasks.map(t => t.id === task.id ? task : t)
-          };
-        }));
-      }
+      if (!res.ok || !data.success) throw new Error(data.message || 'Could not update the task.');
+      setLists(previous => applyTaskCountChange(previous, task, data.task));
+      taskPages.updateTask(task, data.task);
     } catch {
-      // Rollback on network error
-      setLists(prev => prev.map(l => {
-        if (l.id !== task.listId) return l;
-        return {
-          ...l,
-          tasks: l.tasks.map(t => t.id === task.id ? task : t)
-        };
-      }));
+      setErrorMessage('Could not update the task. Please try again.');
+    } finally {
+      pendingToggles.current.delete(task.id);
     }
   };
 
@@ -385,65 +380,6 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     }
   };
 
-  // Filter and Sort active tasks
-  const filteredAndSortedTasks = useMemo(() => {
-    if (!activeList) return [];
-
-    let result = [...activeList.tasks];
-
-    // 1. Search Query Filter
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      result = result.filter(t =>
-        t.name.toLowerCase().includes(q) ||
-        (t.description && t.description.toLowerCase().includes(q))
-      );
-    }
-
-    // 2. Status Filter
-    if (statusFilter !== 'all') {
-      result = result.filter(t => t.status === statusFilter);
-    }
-
-    // 3. Priority Filter
-    if (priorityFilter !== 'all') {
-      result = result.filter(t => t.priority === priorityFilter);
-    }
-
-    // 4. Sort
-    result.sort((a, b) => {
-      if (sortBy === 'dueDate') {
-        const dateA = a.dueDate ? new Date(a.dueDate).getTime() : (sortOrder === 'asc' ? Infinity : -Infinity);
-        const dateB = b.dueDate ? new Date(b.dueDate).getTime() : (sortOrder === 'asc' ? Infinity : -Infinity);
-        return sortOrder === 'asc' ? dateA - dateB : dateB - dateA;
-      }
-
-      if (sortBy === 'createdAt') {
-        const dateA = new Date(a.createdAt).getTime();
-        const dateB = new Date(b.createdAt).getTime();
-        return sortOrder === 'asc' ? dateA - dateB : dateB - dateA;
-      }
-
-      if (sortBy === 'priority') {
-        const priorityWeight: Record<'low' | 'medium' | 'high', number> = { high: 3, medium: 2, low: 1 };
-        const weightA = priorityWeight[a.priority as 'low' | "medium" | "high"] || 0;
-        const weightB = priorityWeight[b.priority as 'low' | "medium" | "high"] || 0;
-        return sortOrder === 'asc' ? weightA - weightB : weightB - weightA;
-      }
-
-      const rawA = a[sortBy as keyof Task];
-      const rawB = b[sortBy as keyof Task];
-      const strA = String(rawA ?? '').toLowerCase();
-      const strB = String(rawB ?? '').toLowerCase();
-
-      if (strA < strB) return sortOrder === 'asc' ? -1 : 1;
-      if (strA > strB) return sortOrder === 'asc' ? 1 : -1;
-      return 0;
-    });
-
-    return result;
-  }, [activeList, searchQuery, statusFilter, priorityFilter, sortBy, sortOrder]);
-
   // Filter and Sort active anniversaries
   const filteredAndSortedAnniversaries = useMemo(() => {
     if (!activeList || activeList.type !== 'anniversary' || !activeList.anniversaries) return [];
@@ -498,29 +434,10 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     return result;
   }, [activeList, anniversarySearchQuery, anniversarySortBy, anniversarySortOrder]);
 
-  const activeTasksCount = useMemo(() => {
-    if (!activeList) return { total: 0, completed: 0, pending: 0 };
-    const total = activeList.tasks.length;
-    const completed = activeList.tasks.filter(t => t.status === 'completed').length;
-    return {
-      total,
-      completed,
-      pending: total - completed
-    };
-  }, [activeList]);
-
-  const highPriorityTasksCount = useMemo(() => {
-    if (!activeList || activeList.type === 'anniversary') return 0;
-    return activeList.tasks.filter(t => t.priority === 'high' && t.status !== 'completed').length;
-  }, [activeList]);
-
-  const completionPercentage = useMemo(() => {
-    if (!activeTasksCount.total) return 0;
-    return Math.round((activeTasksCount.completed / activeTasksCount.total) * 100);
-  }, [activeTasksCount]);
-
-  const isAnniversaryActive = activeList?.type === 'anniversary';
-  const isRoutineActive = activeList?.type === 'routine';
+  const activeTasksCount = activeList?.taskCounts ?? emptyTaskCounts;
+  const completionPercentage = activeTasksCount.total
+    ? Math.round(activeTasksCount.completed / activeTasksCount.total * 100)
+    : 0;
   const dateCount = activeList?.anniversaries?.length ?? 0;
   const hasTaskFilters = Boolean(searchQuery.trim() || statusFilter !== 'all' || priorityFilter !== 'all');
   const hasDateSearch = Boolean(anniversarySearchQuery.trim());
@@ -582,7 +499,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
           </span>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-y-auto">
+        <main ref={main} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-5xl px-4 py-4 sm:px-8 lg:py-9">
             {errorMessage && !taskModalOpen && !anniversaryModalOpen && !sidebarOpen && (
               <div role="alert" className="mb-5 flex items-center gap-2 rounded-md border border-destructive/40 bg-card py-1 pl-3 pr-1 text-sm text-destructive">
@@ -690,7 +607,13 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                       setSortOrder={setSortOrder}
                     />
 
-                    {filteredAndSortedTasks.length === 0 ? (
+                    {taskPages.loading ? (
+                      <div role="status">
+                        <span className="sr-only">Loading tasks</span>
+                        <div aria-hidden="true" className="h-16 animate-pulse rounded-md border border-border bg-muted" />
+                      </div>
+                    ) : null}
+                    {!taskPages.loading && !taskPages.error && taskPages.tasks.length === 0 ? (
                       <WorkspaceEmpty
                         icon={hasTaskFilters ? Search : ListChecks}
                         title={hasTaskFilters ? 'No matching tasks' : 'No tasks yet'}
@@ -702,10 +625,10 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                           setPriorityFilter('all');
                         } : handleOpenCreateTask}
                       />
-                    ) : (
+                    ) : taskPages.tasks.length > 0 ? (
                       <div role="list" aria-label="Tasks" key="tasks" className="relative divide-y divide-border rounded-md border border-border bg-card">
                         <AnimatePresence initial={false}>
-                          {filteredAndSortedTasks.map(task => (
+                          {taskPages.tasks.map(task => (
                             <TaskCard
                               key={task.id}
                               task={task}
@@ -717,7 +640,20 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                           ))}
                         </AnimatePresence>
                       </div>
+                    ) : null}
+                    {taskPages.error && (
+                      <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <span>{taskPages.error}</span>
+                        <button type="button" className="button-secondary" onClick={taskPages.retry}>Retry</button>
+                      </div>
                     )}
+                    {taskPages.loadingMore && (
+                      <div role="status">
+                        <span className="sr-only">Loading more tasks</span>
+                        <div aria-hidden="true" className="h-12 animate-pulse rounded-md border border-border bg-muted" />
+                      </div>
+                    )}
+                    {hasMore && <div ref={taskSentinel} aria-hidden="true" className="h-px" />}
                   </div>
                 )}
 
@@ -741,7 +677,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                       {[
                         { label: 'Done', value: activeTasksCount.completed },
                         { label: 'Remaining', value: activeTasksCount.pending },
-                        { label: 'High priority', value: highPriorityTasksCount },
+                        { label: 'High priority', value: activeTasksCount.highPriority },
                       ].map(({ label, value }) => (
                         <div key={label}>
                           <dt className="text-xs text-muted-foreground">{label}</dt>

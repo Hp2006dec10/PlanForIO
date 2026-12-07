@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Platform, Pressable, Switch, View } from 'react-native';
-import { Plus, X } from 'lucide-react-native';
+import { Plus, Trash2, X } from 'lucide-react-native';
 import { lastRoutineDate, routineDetailsSchema, routineToday, weekdays, type RoutineDetails, type RoutineRule, type RoutineSummary } from '../../lib/routineSchedule';
 import { Button, ErrorMessage, Field, IconButton, Select, Sheet, Txt, options, s, useTheme } from './ui';
 import DateField from './DateField';
@@ -8,8 +8,8 @@ import RoutineCalendar from './RoutineCalendar';
 
 const hourOptions = Array.from({ length: 24 }, (_, index) => `${String((index + 9) % 24).padStart(2, '0')}:00`);
 
-export default function RoutineEditor({ routine, onSave, onClose }: {
-  routine: RoutineSummary | null; onSave: (details: RoutineDetails) => Promise<void>; onClose: () => void;
+export default function RoutineEditor({ routine, onSave, onClose, onDelete }: {
+  routine: RoutineSummary | null; onSave: (details: RoutineDetails) => Promise<void>; onClose: () => void; onDelete?: () => void;
 }) {
   const { colors } = useTheme();
   const [name, setName] = useState(routine?.name ?? '');
@@ -40,7 +40,9 @@ export default function RoutineEditor({ routine, onSave, onClose }: {
     finally { pending.current = false; setBusy(false); }
   }
   const close = () => { if (!pending.current) onClose(); };
-  return <Sheet title={routine ? 'Edit routine' : 'Add routine'} onClose={close} footer={<><Button disabled={busy} onPress={close}>Cancel</Button><Button primary disabled={busy} onPress={() => void save()}>{busy ? 'Saving…' : routine ? 'Save changes' : 'Add routine'}</Button></>}>
+  return <Sheet title={routine ? 'Edit routine' : 'Add routine'} onClose={close}
+    headerAction={routine && onDelete ? <IconButton icon={Trash2} label="Delete routine" color={colors.destructive} disabled={busy} onPress={onDelete} /> : undefined}
+    footer={<><Button disabled={busy} onPress={close}>Cancel</Button><Button primary disabled={busy} onPress={() => void save()}>{busy ? 'Saving…' : routine ? 'Save changes' : 'Add routine'}</Button></>}>
     <ErrorMessage message={error} />
     <Field label="Routine name" value={name} onChangeText={setName} maxLength={100} placeholder="e.g. Evening walk" />
     <Field label="Notes (optional)" value={notes} onChangeText={setNotes} multiline maxLength={1000} />

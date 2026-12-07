@@ -18,6 +18,7 @@ const db = {
     findUniqueOrThrow: async () => saved,
     findMany: async ({ where }) => where.list.userId === 'owner' ? [saved] : [],
     update: async ({ data }) => { saved = { ...saved, name: data.name, notes: data.notes, version: saved.version + 1 }; },
+    delete: async ({ where }) => { assert.equal(where.id, saved.id); saved = null; },
   },
   routineSchedule: {
     upsert: async ({ create }) => { saved.schedules.push(create); },
@@ -38,7 +39,7 @@ Module._load = function(request, parent, isMain) {
   }
   return load.call(this, request, parent, isMain);
 };
-const { recordRoutineOutcome, getRoutineView, editRoutine, getRoutineCalendar } = require('../lib/routines.ts');
+const { recordRoutineOutcome, getRoutineView, editRoutine, getRoutineCalendar, deleteRoutine } = require('../lib/routines.ts');
 Module._load = load;
 
 function setup(overrides = {}) {
@@ -49,6 +50,14 @@ function setup(overrides = {}) {
   return rule;
 }
 const action = (date, status) => ({ date, status, time: '' });
+
+test('routine deletion checks ownership before removing the routine', async () => {
+  setup();
+  await assert.rejects(deleteRoutine('stranger', 'test'), /not found/);
+  assert.equal(saved.id, 'test');
+  await deleteRoutine('owner', 'test');
+  assert.equal(saved, null);
+});
 
 test('outcome mutations reject another owner and future occurrences', async () => {
   setup();

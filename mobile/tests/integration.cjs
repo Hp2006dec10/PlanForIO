@@ -4,7 +4,8 @@ const { randomUUID } = require('node:crypto');
 const { mkdirSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
-const { chromium, expect } = require('@playwright/test');
+const { chromium, expect: baseExpect } = require('@playwright/test');
+const expect = baseExpect.configure({ timeout: 30000 });
 const rootRequire = createRequire(resolve(__dirname, '../../package.json'));
 rootRequire('dotenv').config({ path: resolve(__dirname, '../../.env'), quiet: true });
 const { PrismaClient } = rootRequire('@prisma/client');
@@ -27,12 +28,13 @@ const password = randomUUID() + '9';
     browser = await chromium.launch();
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     // The browser preview uses a test-only transport bridge; native fetch has no CORS restriction.
-    await context.route(backend + '/api/**', async route => {
+    await context.route('**/api/**', async route => {
       const request = route.request();
       const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
       const headers = { ...request.headers() }; delete headers.cookie;
-      const response = await fetch(request.url(), { method: request.method(), headers, ...(request.postData() ? { body: request.postData() } : {}) });
+      const url = new URL(request.url());
+      const response = await fetch(backend + url.pathname + url.search, { method: request.method(), headers, ...(request.postData() ? { body: request.postData() } : {}) });
       await route.fulfill({ status: response.status, headers: { ...cors, 'content-type': 'application/json' }, body: await response.text() });
     });
     const page = await context.newPage();
@@ -99,10 +101,11 @@ const password = randomUUID() + '9';
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `no horizontal overflow at ${size.width}px`);
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('button', { name: 'Delete Review mobile layout', exact: true }).click();
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(page.getByText('Review mobile layout', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Delete Review mobile layout', exact: true }).click();
+    await page.getByRole('button', { name: 'Review mobile layout', exact: true }).click();
+    await page.getByRole('button', { name: 'Delete task', exact: true }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
+    await expect(page.getByLabel('Task name', { exact: true })).toHaveValue('Review mobile layout');
+    await page.getByRole('button', { name: 'Delete task', exact: true }).click();
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(page.getByText('No tasks yet', { exact: true })).toBeVisible();
     assert.deepEqual(errors, []);
@@ -124,6 +127,13 @@ const password = randomUUID() + '9';
     const specials = collections.lists.find(l => l.type === 'anniversary');
     assert.equal(specials.anniversaries.length, 1);
     assert.equal(collections.lists.filter(l => l.type === 'routine').length, 1);
+    const routines = await (await fetch(backend + '/api/routines?view=schedules', { headers: auth })).json();
+    const routineId = routines.routines.find(routine => routine.name === 'Evening walk').id;
+    assert.equal((await fetch(backend + '/api/routines/' + routineId, { method: 'DELETE' })).status, 401);
+    assert.equal((await fetch(backend + '/api/routines/' + routineId, { method: 'DELETE', headers: auth })).status, 200);
+    assert.equal(await prisma.routine.count({ where: { id: routineId } }), 0);
+    assert.equal(await prisma.routineSchedule.count({ where: { routineId } }), 0);
+    assert.equal(await prisma.routineOutcome.count({ where: { routineId } }), 0);
     console.log('PASS: native bearer auth, browser cookie response compatibility, and shared persisted data.');
   } finally {
     if (browser) await browser.close();

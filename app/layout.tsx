@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import { THEME_STORAGE_KEY } from "@/lib/theme";
 import "./globals.css";
 import AppMessageProvider from "./components/AppMessageProvider";
@@ -43,6 +45,8 @@ export default function RootLayout({
       </head>
       <body className="h-full font-sans antialiased bg-background text-foreground selection:bg-accent selection:text-accent-foreground">
         <AppMessageProvider>{children}</AppMessageProvider>
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );

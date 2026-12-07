@@ -81,6 +81,8 @@ Apply `prisma/upgrade-routine.sql` once to an existing database before running t
 
 For databases that already have Routine tables, also apply `prisma/upgrade-routine-patterns.sql` before starting the routine patterns release. It preserves existing schedules and outcomes with the original fixed schedule behavior. Do not rerun the initial Routine migration on an existing Routine installation.
 
+Apply `prisma/upgrade-task-pagination.sql` to existing databases to index collection task pages and summary counts. Fresh databases get both indexes through the schema push.
+
 Routine setup examples: gym uses six selected weekdays and **Mark missed**; driving school uses a daily interval, **Postpone**, and ten total completions; water uses several daily times; plants use a daily interval and **Postpone**; rent uses monthly recurrence and **Keep overdue**; guitar can end on a selected date. Flexible postponement supports one occurrence per day. Postpone moves an outstanding occurrence to tomorrow; completing late starts the next interval from the actual completion day. Monthly dates 29–31 use the last day in shorter months, then return to the original day.
 
 Run `npm run test:routines` to verify schedule calculations, targets, postponements, history revisions, and calendar boundaries. See [the implementation plan](ROUTINE_IMPLEMENTATION_PLAN.md) for scope and rollout.

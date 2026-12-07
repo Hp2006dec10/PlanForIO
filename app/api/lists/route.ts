@@ -3,8 +3,9 @@ import { getRequestSession } from '@/lib/session';
 import { prisma } from '@/lib/db';
 import { ListSchema } from '@/lib/definitions';
 import { ensureBuiltInLists } from '@/lib/collections';
+import { getCollectionSummaries } from '@/lib/taskQueries';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const session = await getRequestSession();
 
@@ -13,6 +14,9 @@ export async function GET() {
     }
 
     await ensureBuiltInLists(session.userId);
+    if (request.nextUrl.searchParams.get('summary') === '1') {
+      return NextResponse.json({ success: true, lists: await getCollectionSummaries(session.userId) });
+    }
     const lists = await prisma.list.findMany({
       where: { userId: session.userId },
       include: {

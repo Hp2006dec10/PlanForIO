@@ -2,6 +2,28 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getRequestSession } from '@/lib/session';
 import { prisma } from '@/lib/db';
 import { TaskSchema } from '@/lib/definitions';
+import { getTaskPage, parseTaskQuery } from '@/lib/taskQueries';
+
+export async function GET(request: NextRequest) {
+  try {
+    const session = await getRequestSession();
+    if (!session?.userId) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
+
+    const query = parseTaskQuery(request.nextUrl.searchParams);
+    if (!query) return NextResponse.json({ message: 'Invalid task filters or cursor' }, { status: 400 });
+
+    const list = await prisma.list.findFirst({
+      where: { id: query.listId, userId: session.userId, type: { notIn: ['anniversary', 'routine'] } },
+      select: { id: true },
+    });
+    if (!list) return NextResponse.json({ message: 'Collection not found' }, { status: 404 });
+
+    return NextResponse.json(await getTaskPage(session.userId, query));
+  } catch (error) {
+    console.error('GET tasks error:', error);
+    return NextResponse.json({ message: 'Could not load tasks' }, { status: 500 });
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {

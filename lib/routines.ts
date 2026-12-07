@@ -176,6 +176,10 @@ export async function editRoutine(userId: string, id: string, version: number, {
   });
 }
 
+export async function deleteRoutine(userId: string, id: string) {
+  return withOwnedRoutine(userId, id, tx => tx.routine.delete({ where: { id } }));
+}
+
 export async function recordRoutineOutcome(userId: string, routineId: string, { date, time, status }: RoutineAction) {
   return withOwnedRoutine(userId, routineId, async (tx, routine) => {
     const existing = routine.outcomes.find(row => row.date === date && row.time === time);

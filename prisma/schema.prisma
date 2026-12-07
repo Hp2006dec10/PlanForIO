@@ -59,6 +59,9 @@ model Task {
   list        List      @relation(fields: [listId], references: [id], onDelete: Cascade)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+
+  @@index([listId, createdAt, id])
+  @@index([userId])
 }
 
 model Anniversary {
