@@ -65,17 +65,7 @@ The mobile app needs only this variable in `mobile/.env`:
 EXPO_PUBLIC_API_URL=https://your-backend.example.com
 ```
 
-Replace the example with your backend origin. Expo loads the file automatically. You do not need a PowerShell `$env:` command when the file already has the intended URL. A variable set in the terminal overrides the file for that terminal; clear an old override with:
-
-```powershell
-Remove-Item Env:EXPO_PUBLIC_API_URL -ErrorAction SilentlyContinue
-```
-
 Use HTTPS for standalone release builds. For USB development against the local backend, use `http://127.0.0.1:3000` with port 3000 forwarding. The local-development commands below deliberately set a temporary override to select that backend. If using a hosted backend, skip the local backend/database setup and port 3000 forwarding, and use your hosted URL from `mobile/.env` instead. The development app still needs Metro; `npx expo run:android --device` normally sets up its USB forwarding. If Metro cannot connect over USB, forward port 8081 explicitly.
-
-`DATABASE_URL`, `SESSION_SECRET`, and SMTP credentials belong in the root/backend environment. Sign-in supplies the session token; it is stored in device secure storage. Local notifications do not require a push token, Firebase server key, or additional mobile environment variables. Optional test URL variables apply only to test runners.
-
-The root `.gitignore` covers mobile environment files, dependencies, Expo/cache files, generated build output, APKs, logs, local SDK settings, and private signing credentials. `mobile/.env.example` contains placeholders and stays versioned. The template `mobile/android/app/debug.keystore` is intentionally allowed because Gradle references this development key. Production signing keys must stay outside Git.
 
 Expo public variables are included in the application bundle even when the environment file is ignored. See [Expo's environment-variable documentation](https://docs.expo.dev/guides/environment-variables/).
 
