@@ -39,7 +39,7 @@ Module._load = function(request, parent, isMain) {
   }
   return load.call(this, request, parent, isMain);
 };
-const { recordRoutineOutcome, getRoutineView, editRoutine, getRoutineCalendar, deleteRoutine } = require('../lib/routines.ts');
+const { recordRoutineOutcome, getRoutineView, editRoutine, getRoutineCalendar, deleteRoutine, getRoutineReminders } = require('../lib/routines.ts');
 Module._load = load;
 
 function setup(overrides = {}) {
@@ -50,6 +50,30 @@ function setup(overrides = {}) {
   return rule;
 }
 const action = (date, status) => ({ date, status, time: '' });
+
+test('routine reminders omit past, completed, and untimed occurrences', async () => {
+  setup({ slots: [{ day: 0, times: ['08:00', '18:00'] }] });
+  saved.outcomes = [{ date: today, time: '18:00', status: 'completed', completedOn: today }];
+  const now = new Date(today + 'T12:00:00Z');
+  const reminders = await getRoutineReminders('owner', now, 2);
+  assert.deepEqual(reminders.slice(0, 2).map(({ at }) => at), [
+    shiftDate(today, 1) + 'T08:00:00.000Z', shiftDate(today, 1) + 'T18:00:00.000Z',
+  ]);
+  assert.deepEqual(await getRoutineReminders('stranger', now, 2), []);
+  setup();
+  assert.deepEqual(await getRoutineReminders('owner', now, 2), []);
+});
+
+test('flexible routines only remind for their next actual occurrence', async () => {
+  const now = new Date(today + 'T12:00:00Z');
+  setup({ startDate: today, slots: [{ day: 0, times: ['18:00'] }], skipBehavior: 'postpone', interval: 2 });
+  assert.deepEqual((await getRoutineReminders('owner', now, 5)).map(({ at }) => at), [today + 'T18:00:00.000Z']);
+  const tomorrow = shiftDate(today, 1);
+  assert.deepEqual(await getRoutineReminders('owner', new Date(tomorrow + 'T12:00:00Z'), 5), []);
+  saved.outcomes = [{ date: today, time: '18:00', status: 'skipped', completedOn: today }];
+  assert.deepEqual((await getRoutineReminders('owner', new Date(tomorrow + 'T12:00:00Z'), 5)).map(({ at }) => at),
+    [tomorrow + 'T18:00:00.000Z']);
+});
 
 test('routine deletion checks ownership before removing the routine', async () => {
   setup();
@@ -93,10 +117,10 @@ test('late completion saves the actual date and moves the next watering', async 
   assert.equal(result.routines[0].nextDate, shiftDate(today, 3));
 });
 
-test('overdue occurrences stay visible today and cannot be skipped', async () => {
+test('skipping overdue occurrences preserves the missed behavior', async () => {
   setup({ skipBehavior: 'overdue', frequency: 'monthly' });
   const due = saved.schedules[0].startDate;
-  await assert.rejects(recordRoutineOutcome('owner', 'test', action(due, 'skipped')), /stays overdue/);
+  await recordRoutineOutcome('owner', 'test', action(due, 'skipped'));
   assert.equal((await getRoutineView('owner', 'today')).occurrences[0].status, 'overdue');
   await recordRoutineOutcome('owner', 'test', action(due, 'completed'));
   assert.equal((await getRoutineView('owner', 'today')).occurrences.length, 0);

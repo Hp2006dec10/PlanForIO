@@ -50,3 +50,40 @@ CLAUDE.md
 AGENTS.md
 TODO.md
 DESIGN.md
+
+
+# Mobile native build output and local machine settings
+/mobile/**/build/
+/mobile/**/.gradle/
+/mobile/**/.kotlin/
+/mobile/**/.cxx/
+/mobile/**/.idea/
+/mobile/**/local.properties
+/mobile/**/*.iml
+/mobile/**/*.hprof
+/mobile/**/gradle/gradle-daemon-jvm.properties
+/mobile/**/src/main/java/inline/
+/mobile/**/*.jsbundle
+/mobile/**/*.apk
+/mobile/**/*.apks
+/mobile/**/*.aab
+/mobile/**/*.log
+
+# Private mobile signing credentials
+/mobile/**/*.keystore
+/mobile/**/*.jks
+/mobile/**/*.p12
+/mobile/**/*.p8
+/mobile/**/*.mobileprovision
+/mobile/**/credentials.json
+/mobile/**/*service-account*.json
+/mobile/**/*firebase-adminsdk*.json
+# Expo's template development key uses public default credentials; Gradle references it.
+!/mobile/android/app/debug.keystore
+
+# Generated iOS dependencies and user-specific Xcode settings
+/mobile/ios/Pods/
+/mobile/ios/DerivedData/
+/mobile/ios/.xcode.env.local
+/mobile/ios/**/*.xcuserstate
+/mobile/ios/**/xcuserdata/

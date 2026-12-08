@@ -1,0 +1,1 @@
+ALTER TABLE "Anniversary" ADD COLUMN IF NOT EXISTS "reminderAt" TIMESTAMP(3);

@@ -69,6 +69,7 @@ model Anniversary {
   name        String
   description String?
   date        DateTime
+  reminderAt  DateTime?
   userId      String
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   listId      String

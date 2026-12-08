@@ -75,6 +75,7 @@ export const AnniversarySchema = z.object({
   name: z.string().min(1, { message: 'Name is required.' }).max(200).trim(),
   description: z.string().max(1000).trim().optional().nullable(),
   date: z.string().transform((val) => new Date(val)),
+  reminderAt: z.iso.datetime({ offset: true }).transform(value => new Date(value)).nullable().optional(),
   listId: z.string().uuid({ message: 'A valid list ID is required.' }),
 });
 

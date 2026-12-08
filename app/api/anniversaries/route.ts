@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    const { name, description, date, listId } = validated.data;
+    const { name, description, date, reminderAt, listId } = validated.data;
 
     const user = await prisma.user.findUnique({
       where: { id: session.userId },
@@ -53,6 +53,7 @@ export async function POST(request: NextRequest) {
         name,
         description,
         date,
+        reminderAt,
         listId,
         userId: session.userId,
       },

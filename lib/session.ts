@@ -25,7 +25,12 @@ export async function decrypt(session: string | undefined = '') {
   }
 }
 
+export async function createNativeSession(userId: string) {
+  return new SignJWT({ userId, native: true }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().sign(encodedKey);
+}
+
 export async function createSession(userId: string) {
+  const native = (await headers()).get("x-planforio-client") === "native";
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
   const session = await encrypt({ userId, expiresAt });
   const cookieStore = await cookies();
@@ -37,7 +42,8 @@ export async function createSession(userId: string) {
     sameSite: 'lax',
     path: '/',
   });
-  return session;
+  // Native credentials stay in the device secure store until manual sign out.
+  return native ? createNativeSession(userId) : session;
 }
 
 // Native clients store the same signed session in the OS secure credential store.

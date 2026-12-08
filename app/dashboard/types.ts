@@ -16,6 +16,7 @@ export interface Anniversary {
   name: string;
   description: string | null;
   date: string | Date;
+  reminderAt?: string | Date | null;
   userId: string;
   listId: string;
   createdAt: string | Date;

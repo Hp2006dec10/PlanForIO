@@ -2,11 +2,12 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import {
-  firstRoutineDate, lastRoutineDate, routineRuleSchema, routineToday, scheduledDays, shiftDate,
+  firstRoutineDate, lastRoutineDate, occurrenceKey, routineRuleSchema, routineToday, scheduledDays, shiftDate,
   type RoutineAction, type RoutineDetails, type RoutineOccurrence, type RoutineRule, type RoutineSummary, type RoutineView,
 } from './routineSchedule';
 import { routineOccurrences, ruleForDate } from './routineOccurrences';
 import { calendarMonth } from './routineCalendar';
+import { routineReminderClock, type Reminder } from './reminderSchedule';
 
 export class RoutineError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -51,6 +52,21 @@ function occurrences(routine: SavedRoutine, from: string, through: string, limit
 }
 
 const pageDays = 14;
+
+export async function getRoutineReminders(userId: string, now: Date, limit: number): Promise<Reminder[]> {
+  const saved = await prisma.routine.findMany({ where: { list: { userId, type: 'routine' } }, include: withSchedules });
+  return saved.flatMap(routine => {
+    const today = routineToday(routine.timeZone, now);
+    const clock = routineReminderClock(routine.timeZone);
+    const rows = routineOccurrences(routine.id, revisions(routine), routine.outcomes, today, lastRoutineDate, today,
+      limit + 1, false, true, { forecastFlexible: false, timedOnly: true });
+    return rows.flatMap(row => {
+      if (!row.time) return [];
+      const at = clock(row.date, row.time);
+      return at > now ? [{ id: occurrenceKey(row), kind: 'routine' as const, name: routine.name, at: at.toISOString() }] : [];
+    });
+  });
+}
 
 export async function getRoutineCalendar(userId: string, id: string, month: string, draft?: RoutineRule) {
   const { start, end } = calendarMonth(month);
@@ -197,7 +213,7 @@ export async function recordRoutineOutcome(userId: string, routineId: string, { 
       throw new RoutineError('This routine has reached its completion target.');
     }
     if (status === 'skipped' && rule.skipBehavior === 'overdue') {
-      throw new RoutineError('This occurrence stays overdue until completed.');
+      return; // Missing an overdue occurrence leaves it outstanding.
     }
     if (rule.skipBehavior === 'postpone') {
       if (existing && status !== existing.status && routine.outcomes.some(outcome => outcome.date > date)) {

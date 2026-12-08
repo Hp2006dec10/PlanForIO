@@ -19,6 +19,7 @@ export interface SavedOutcome {
 export function routineOccurrences(
   routineId: string, revisions: RoutineRevision[], outcomes: SavedOutcome[],
   from: string, through: string, today: string, limit: number, reverse = false, outstandingOnly = false,
+  options: { forecastFlexible?: boolean; timedOnly?: boolean } = {},
 ) {
   const rows: RoutineOccurrence[] = [];
   const ordered = [...revisions].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
@@ -72,6 +73,7 @@ export function routineOccurrences(
 
     if (rule.skipBehavior === 'postpone') {
       const time = rule.slots[0].times[0];
+      if (options.timedOnly && !time) continue;
       const logged = outcomes.filter(row => row.date >= start && row.date <= end).sort((a, b) => a.date.localeCompare(b.date));
       let next = flexibleStarts[index];
       for (const outcome of logged) {
@@ -82,6 +84,13 @@ export function routineOccurrences(
         next = outcome.status === 'completed'
           ? shiftDate(outcome.completedOn ?? outcome.date, rule.interval)
           : shiftDate(outcome.completedOn ?? outcome.date, 1);
+      }
+      if (options.forecastFlexible === false) {
+        if (remaining > 0 && next >= lower && next <= upper) {
+          rows.push({ routineId, date: next, time, status: next < today ? 'overdue' : 'pending',
+            skipBehavior: rule.skipBehavior, recorded: false, canUndo: false });
+        }
+        continue;
       }
       let projected = 0;
       // Only one lesson/watering is outstanding. Forecasts assume it is completed today or on its due date.
@@ -110,7 +119,8 @@ export function routineOccurrences(
       ? [...completed].sort((a, b) => a.date.localeCompare(b.date))[rule.totalOccurrences - 1]?.date
       : undefined;
     const bound = finishedOn && finishedOn < upper ? finishedOn : upper;
-    const days = scheduledDays(rule, lower, bound, limit + outcomes.length, reverse);
+    const dayLimit = options.timedOnly ? limit * 7 : limit;
+    const days = scheduledDays(rule, lower, bound, dayLimit + outcomes.length, reverse);
     let projected = 0;
     for (const { date, times } of days) {
       for (const time of times) {
@@ -118,6 +128,7 @@ export function routineOccurrences(
         const consumesTarget = !outcome && (date >= today || rule.skipBehavior === 'overdue');
         if (consumesTarget && projected >= remaining) continue;
         if (consumesTarget) projected++;
+        if (options.timedOnly && !time) continue;
         rows.push({
           routineId, date, time,
           skipBehavior: rule.skipBehavior, recorded: Boolean(outcome), canUndo: Boolean(outcome),

@@ -11,6 +11,7 @@ require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileMo
 const { routineRuleSchema, scheduledDays, routineToday, firstRoutineDate, lastRoutineDate } = require('../lib/routineSchedule.ts');
 const { routineOccurrences } = require('../lib/routineOccurrences.ts');
 const { calendarMonth, calendarStats } = require('../lib/routineCalendar.ts');
+const { planReminderChanges, routineReminderClock } = require('../lib/reminderSchedule.ts');
 
 const rule = overrides => routineRuleSchema.parse({
   startDate: '2026-12-01', endDate: lastRoutineDate, timeZone: 'Asia/Kolkata', frequency: 'daily',
@@ -20,6 +21,50 @@ const revisions = value => [{ effectiveFrom: firstRoutineDate, rule: value }];
 const outcome = (date, status = 'completed', completedOn = date, time = '') => ({ date, status, completedOn, time });
 const rows = (value, outcomes = [], from = '2026-12-01', through = '2026-12-20', today = '2026-12-04', limit = 15, reverse = false) =>
   routineOccurrences('routine', revisions(value), outcomes, from, through, today, limit, reverse);
+
+test('routine reminders use the schedule timezone through daylight saving changes', () => {
+  const ny = routineReminderClock('America/New_York');
+  assert.equal(ny('2026-03-08', '02:30').toISOString(), '2026-03-08T07:30:00.000Z');
+  assert.equal(ny('2026-11-01', '01:30').toISOString(), '2026-11-01T05:30:00.000Z');
+  assert.equal(routineReminderClock('Asia/Kolkata')('2026-12-07', '00:15').toISOString(), '2026-12-06T18:45:00.000Z');
+});
+
+test('the device queue keeps matching alerts and cancels stale, duplicate, and signed-out alerts', () => {
+  const now = Date.parse('2026-12-07T00:00:00Z');
+  const task = { id: 'task', name: 'Project', kind: 'task', at: '2026-12-08T09:00:00Z' };
+  const date = { id: 'date', name: 'Birthday', kind: 'special', at: '2026-12-09T08:00:00Z' };
+  const desired = { userId: 'owner', reminders: [task, date] };
+  const confirmed = planReminderChanges(desired, [], now);
+  const [taskKey, dateKey] = confirmed.schedule.keys();
+  const scheduled = [
+    { identifier: 'keep', reminderKey: taskKey },
+    { identifier: 'duplicate', reminderKey: taskKey },
+    { identifier: 'outdated', reminderKey: dateKey },
+    { identifier: 'other-feature' },
+  ];
+  const edited = { ...date, at: '2026-12-09T10:00:00Z' };
+  const next = planReminderChanges({ ...desired, reminders: [task, edited] }, scheduled, now);
+  assert.deepEqual(next.cancel, ['duplicate', 'outdated']);
+  assert.deepEqual([...next.schedule.values()], [edited]);
+  assert.deepEqual(planReminderChanges(null, scheduled, now).cancel, ['keep', 'duplicate', 'outdated']);
+  assert.equal(planReminderChanges(desired, [], Date.parse('2026-12-10')).schedule.size, 0);
+});
+
+test('a refresh preserves delayed delivery and replaces a rescheduled deadline', () => {
+  const before = Date.parse('2026-12-07T12:00:00Z');
+  const reminder = { id: 'task', name: 'Work', kind: 'task', at: new Date(before + 60_000).toISOString() };
+  const desired = { userId: 'owner', reminders: [reminder] };
+  const [key] = planReminderChanges(desired, [], before).schedule.keys();
+  const scheduled = [{ identifier: 'original', reminderKey: key }];
+  const afterDeadline = before + 90_000;
+  assert.deepEqual(planReminderChanges(desired, scheduled, afterDeadline).cancel, []);
+  assert.equal(planReminderChanges(desired, [], afterDeadline).schedule.size, 0);
+  const moved = { ...reminder, at: new Date(before + 180_000).toISOString() };
+  const changed = planReminderChanges({ ...desired, reminders: [moved] }, scheduled, afterDeadline);
+  assert.deepEqual(changed.cancel, ['original']);
+  assert.deepEqual([...changed.schedule.values()], [moved]);
+  assert.deepEqual(planReminderChanges({ ...desired, reminders: [] }, scheduled, afterDeadline).cancel, ['original']);
+});
 
 test('legacy rules retain fixed missed behavior', () => {
   const value = rule();
