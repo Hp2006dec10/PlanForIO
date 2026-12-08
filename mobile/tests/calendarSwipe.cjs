@@ -1,0 +1,22 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Verify React Native gesture callbacks in Node. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const Module = require('node:module');
+const path = require('node:path');
+const ts = require('../../node_modules/typescript');
+const filename = path.resolve(__dirname, '../src/calendarSwipe.ts');
+const loaded = new Module(filename, module);
+loaded.require = name => name === 'react-native' ? { PanResponder: { create: handlers => ({ panHandlers: handlers }) } } : require(name);
+loaded._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText, filename);
+const changed=[];
+const handlers=loaded.exports.calendarSwipe('2026-11','2027-01',month=>changed.push(month));
+assert.equal(handlers.onMoveShouldSetPanResponder(null,{dx:25,dy:2}),true);
+assert.equal(handlers.onMoveShouldSetPanResponder(null,{dx:10,dy:30}),false);
+handlers.onPanResponderRelease(null,{dx:-100,dy:5});
+handlers.onPanResponderRelease(null,{dx:100,dy:5});
+handlers.onPanResponderRelease(null,{dx:35,dy:0});
+handlers.onPanResponderRelease(null,{dx:100,dy:100});
+assert.deepEqual(changed,['2027-01','2026-11']);
+loaded.exports.calendarSwipe(null,null,month=>changed.push(month)).onPanResponderRelease(null,{dx:-100,dy:0});
+assert.equal(changed.length,2);
+console.log('Verified swipe direction, distance, vertical scrolling, and calendar limits.');

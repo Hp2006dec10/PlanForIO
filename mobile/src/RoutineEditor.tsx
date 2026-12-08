@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { Platform, Pressable, Switch, View } from 'react-native';
 import { Plus, Trash2, X } from 'lucide-react-native';
 import { lastRoutineDate, routineDetailsSchema, routineToday, weekdays, type RoutineDetails, type RoutineRule, type RoutineSummary } from '../../lib/routineSchedule';
-import { Button, ErrorMessage, Field, IconButton, Select, Sheet, Txt, options, s, useTheme } from './ui';
+import { Button, ErrorMessage, Field, IconButton, Select, Txt, options, s, useTheme } from './ui';
+import EditorPage from './EditorPage';
 import DateField from './DateField';
 import RoutineCalendar from './RoutineCalendar';
 
@@ -40,7 +41,7 @@ export default function RoutineEditor({ routine, onSave, onClose, onDelete }: {
     finally { pending.current = false; setBusy(false); }
   }
   const close = () => { if (!pending.current) onClose(); };
-  return <Sheet title={routine ? 'Edit routine' : 'Add routine'} onClose={close}
+  return <EditorPage title={routine ? 'Edit routine' : 'Add routine'} onClose={close}
     headerAction={routine && onDelete ? <IconButton icon={Trash2} label="Delete routine" color={colors.destructive} disabled={busy} onPress={onDelete} /> : undefined}
     footer={<><Button disabled={busy} onPress={close}>Cancel</Button><Button primary disabled={busy} onPress={() => void save()}>{busy ? 'Saving…' : routine ? 'Save changes' : 'Add routine'}</Button></>}>
     <ErrorMessage message={error} />
@@ -87,5 +88,5 @@ export default function RoutineEditor({ routine, onSave, onClose, onDelete }: {
     <Select label="When not completed" value={rule.skipBehavior} onChange={value => field('skipBehavior', value as RoutineRule['skipBehavior'])}
       options={[{ value: 'missed', label: 'Mark missed' }, { value: 'postpone', label: 'Postpone to tomorrow' }, { value: 'overdue', label: 'Keep overdue' }]} />
     {routine && !hasBlankTime && details.success && <RoutineCalendar routine={routine} rule={details.data.rule} />}
-  </Sheet>;
+  </EditorPage>;
 }

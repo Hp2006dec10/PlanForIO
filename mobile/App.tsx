@@ -10,7 +10,12 @@ import type { UserInfo } from '../app/dashboard/types';
 import { api, onUnauthorized, restoreSession, saveSession } from './src/api';
 import Auth from './src/Auth';
 import Dashboard from './src/Dashboard';
+import { clearReminderNotifications } from './src/reminderNotifications';
 import { Button, ErrorMessage, Skeleton, ThemeProvider, Txt, useTheme } from './src/ui';
+
+function removeDeviceReminders() {
+  void clearReminderNotifications().catch(() => console.warn('Could not clear Planforio reminders.'));
+}
 
 function Application() {
   const { colors, dark } = useTheme();
@@ -24,21 +29,24 @@ function Application() {
   }, []);
   const restore = useCallback(async () => {
     setLoading(true); setError('');
-    try { if (await restoreSession()) await signedIn(); }
+    try {
+      if (await restoreSession()) await signedIn();
+      else removeDeviceReminders();
+    }
     catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
   }, [signedIn]);
   useEffect(() => {
-    onUnauthorized(() => setUser(null));
+    onUnauthorized(() => { setUser(null); removeDeviceReminders(); });
     // Startup synchronizes persisted credentials with the remote session.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void restore();
     return () => onUnauthorized(() => {});
   }, [restore]);
   async function signOut() {
-    // The stateless session expires after seven days, as it does on the web.
     await saveSession(null);
     setUser(null); setError('');
+    removeDeviceReminders();
   }
   return <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
     <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
@@ -46,7 +54,7 @@ function Application() {
       : loading ? <View style={{ padding: 16 }}><Skeleton /></View>
         : error ? <View style={{ padding: 16, gap: 12 }}><ErrorMessage message={error} retry={() => void restore()} /><Button onPress={() => void signOut()}>Back to sign in</Button></View>
           : fontError ? <View style={{ padding: 16 }}><Txt>Could not load the app fonts. Please restart Planforio.</Txt></View>
-            : user ? <Dashboard user={user} onSignOut={signOut} /> : <Auth onSignedIn={signedIn} />}
+            : user ? <Dashboard key={user.id} user={user} onSignOut={signOut} /> : <Auth onSignedIn={signedIn} />}
   </SafeAreaView>;
 }
 export default function App() {

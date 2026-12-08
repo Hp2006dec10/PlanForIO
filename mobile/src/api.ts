@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 const baseURL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '') ?? '';
 let token: string | null = null;
 let unauthorized: () => void = () => {};
+const reminderListeners = new Set<() => void>();
 const key = 'planforio-session';
 
 export class ApiError extends Error {
@@ -13,6 +14,11 @@ export class ApiError extends Error {
 }
 
 export function onUnauthorized(callback: () => void) { unauthorized = callback; }
+
+export function onReminderDataChanged(callback: () => void) {
+  reminderListeners.add(callback);
+  return () => { reminderListeners.delete(callback); };
+}
 
 export async function restoreSession() {
   // The browser preview keeps tokens in memory; native builds use OS secure storage.
@@ -52,7 +58,12 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
       const fields = data?.errors ? Object.values(data.errors).flat().join('\n') : '';
       throw new ApiError(data?.message || fields || 'The request failed. Please try again.', response.status, data ?? {});
     }
+    if (path === '/api/auth/me' && typeof data?.token === 'string') await saveSession(data.token);
     if (data === null) throw new Error('The server returned an invalid response. Please try again.');
+    if ((method !== 'GET' && /^\/api\/(tasks|routines|anniversaries)(\/[^/?]+)?$/.test(path))
+      || (method === 'DELETE' && path.startsWith('/api/lists/'))) {
+      reminderListeners.forEach(listener => listener());
+    }
     return data as T;
   } catch (error) {
     if (controller.signal.aborted && !signal?.aborted) throw new Error('The connection timed out. Please try again.');

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { calendarMonth, calendarStats, type RoutineCalendarData } from '../../lib/routineCalendar';
 import { formatRoutineTime, routineToday, weekdays, type RoutineRule, type RoutineSummary } from '../../lib/routineSchedule';
+import { calendarSwipe } from './calendarSwipe';
 import { api } from './api';
 import { ErrorMessage, IconButton, Panel, Txt, s, useTheme } from './ui';
 
@@ -46,7 +47,7 @@ export default function RoutineCalendar({ routine, rule }: { routine: RoutineSum
       <IconButton icon={ChevronRight} label="Next month" disabled={!calendar.next} onPress={() => changeMonth(calendar.next)} /></View>
     {error && <ErrorMessage message={error} retry={() => setReload(v => v + 1)} />}
     {!error && <>
-      <View accessibilityRole={loading ? 'progressbar' : undefined} accessibilityLabel={loading ? 'Loading calendar' : undefined}
+      <View {...calendarSwipe(calendar.previous, calendar.next, changeMonth)} accessibilityRole={loading ? 'progressbar' : undefined} accessibilityLabel={loading ? 'Loading calendar' : undefined}
         accessibilityState={{ busy: loading }} style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
         {weekdays.map(day => <View key={day} style={{ width: '14.2857%', alignItems: 'center', paddingVertical: 8 }}><Txt muted size={12}>{day}</Txt></View>)}
         {cells.map((date, i) => {

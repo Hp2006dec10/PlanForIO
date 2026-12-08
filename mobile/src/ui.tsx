@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import {
-  Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet,
+  Image, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet,
   Text, TextInput, View, useWindowDimensions, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -150,8 +150,13 @@ export function Sheet({ title, children, onClose, footer, headerAction, drawer =
     });
   }
 
+  const swipe = PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => drawer && g.dx < -20 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+    onPanResponderRelease: (_, g) => { if (g.dx < -60) onClose(); },
+  });
+
   if (drawer) return <Modal transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-    <View style={s.flex}>
+    <View style={s.flex} {...swipe.panHandlers}>
       <Pressable accessibilityLabel="Close navigation" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.55)' }]} />
       <View accessibilityViewIsModal style={{ width: Math.min(320, width - 32), flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: colors.card, borderRightWidth: 1, borderColor: colors.border }}>{children}</View>
     </View>

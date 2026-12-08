@@ -1,25 +1,42 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, FlatList, Pressable, RefreshControl, ScrollView, View, useWindowDimensions } from 'react-native';
-import { ArrowDown, ArrowUp, CalendarDays, Check, ChevronRight, Clock, Ellipsis, Flag, Folder, LogOut, Menu, Pencil, Plus, Repeat, Search, SlidersHorizontal, Trash2, X } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NavigationContainer, DefaultTheme, DarkTheme, useNavigationContainerRef } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import RoutineEditor from './RoutineEditor';
+import type { RoutineSummary, RoutineDetails } from '../../lib/routineSchedule';
+import { AppState, FlatList, Linking, Pressable, RefreshControl, ScrollView, View, useWindowDimensions, Platform } from 'react-native';
+import { ArrowDown, ArrowUp, Bell, CalendarDays, Check, ChevronRight, Clock, Ellipsis, Flag, Folder, LogOut, Menu, Pencil, Plus, Repeat, Search, SlidersHorizontal, Trash2, X } from 'lucide-react-native';
 import type { Anniversary, CollectionSummary, Task, TaskPage, UserInfo } from '../../app/dashboard/types';
 import { applyTaskCountChange, emptyTaskCounts, useTaskPages } from '../../lib/useTaskPages';
+import { reminderLimit } from '../../lib/reminderSchedule';
 import { api } from './api';
 import { Brand, Button, Empty, ErrorMessage, Field, IconButton, Panel, Pattern, Select, Sheet, Skeleton, ThemeToggle, Txt, options, s, useTheme } from './ui';
 import EntityEditor, { type Editor } from './EntityEditor';
-import { defaultFilters, daysUntil, type Filters } from './taskFilters';
+import { defaultFilters, daysUntil, filterTasks, type Filters } from './taskFilters';
+import { normalizeCollection, type CollectionResponse, type MobileCollection } from './collectionData';
 import Routines from './Routines';
 import { SelectableRow, useSelection, type SelectionItem } from './Selection';
+import Reschedule, { type ScheduleTarget } from './Reschedule';
+import { completeAction, rescheduleAction, skipAction } from './taskNotificationActions';
+import { clearRoutineDelays, delayRoutine, useReminderNotifications } from './reminderNotifications';
+
+type Screens = { Workspace: undefined; EntityEditor: undefined; RoutineEditor: undefined };
+const Stack = createNativeStackNavigator<Screens>();
 
 const requestTaskPage = (path: string, signal: AbortSignal) => api<TaskPage>(path, 'GET', undefined, signal);
 
 export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignOut: () => Promise<void> }) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
+  const navigation = useNavigationContainerRef<Screens>();
+  const [routineEditor, setRoutineEditor] = useState<{ routine: RoutineSummary | null } | null>(null);
   const { width } = useWindowDimensions();
-  const [lists, setLists] = useState<CollectionSummary[]>([]);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [lists, setLists] = useState<MobileCollection[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [schedule, setSchedule] = useState<ScheduleTarget | null>(null);
+  const [routineReload, setRoutineReload] = useState(0);
   const [drawer, setDrawer] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [filters, setFilters] = useState<Filters>(defaultFilters);
@@ -31,14 +48,66 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   const active = lists.find(list => list.id === selected) ?? lists[0];
   const dates = active?.type === 'anniversary';
   const routine = active?.type === 'routine';
-  const taskPages = useTaskPages(dates || routine ? undefined : active?.id, filters, requestTaskPage);
+  const legacyTasks = active?.tasks;
+  const taskPages = useTaskPages(dates || routine || legacyTasks ? undefined : active?.id, filters, requestTaskPage);
+  const filteredLegacyTasks = useMemo(() => legacyTasks && filterTasks(legacyTasks, filters), [legacyTasks, filters]);
+  const visibleTasks = filteredLegacyTasks ?? taskPages.tasks;
   const refreshTasks = taskPages.refresh;
   const load = useCallback(async () => {
-    const result = await api<{ lists: CollectionSummary[] }>('/api/lists?summary=1');
-    setLists(result.lists);
+    const result = await api<{ lists: CollectionResponse[] }>('/api/lists?summary=1');
+    setLists(result.lists.map(normalizeCollection));
   }, []);
+  const onNotificationTaskCompleted = useCallback(() => {
+    refreshTasks();
+    void load().catch(() => setError('Could not refresh tasks.'));
+  }, [refreshTasks, load]);
+  const notifications = useReminderNotifications(user.id, onNotificationTaskCompleted);
+  const refreshReminders = notifications.refresh;
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let disposed = false;
+    let subscription: { remove: () => void } | undefined;
+    void import('expo-notifications').then(async native => {
+      const handle = async (response: import('expo-notifications').NotificationResponse) => {
+        if (disposed) return;
+        const key = response.notification.request.content.data?.planforioReminder;
+        if (typeof key !== 'string') return;
+        let values: unknown;
+        try { values = JSON.parse(key); } catch { return; }
+        if (!Array.isArray(values) || values.length !== 5 || values[0] !== user.id || !values.every(value => typeof value === 'string')) return;
+        const [, kind, id, , name] = values;
+        if (kind !== 'task' && kind !== 'routine' && kind !== 'special') return;
+        const action = response.actionIdentifier;
+        if (action === rescheduleAction) {
+          await native.dismissNotificationAsync(response.notification.request.identifier);
+          if (!disposed) setSchedule({ id, name, kind });
+        }
+        else if (kind === 'routine' && (action === completeAction || action === skipAction)) {
+          const [routineId, date, time] = id.split('/');
+          await api('/api/routines/' + routineId, 'PATCH', { date, time, status: action === skipAction ? 'skipped' : 'completed' });
+          await clearRoutineDelays(user.id, routineId, id);
+          refreshReminders();
+          setRoutineReload(value => value + 1);
+        }
+        await native.clearLastNotificationResponseAsync();
+      };
+      const receive = (response: import('expo-notifications').NotificationResponse) => { void handle(response).catch(e => setError(e.message)); };
+      subscription = native.addNotificationResponseReceivedListener(receive);
+      const last = await native.getLastNotificationResponseAsync();
+      if (last) receive(last);
+      if (disposed) subscription.remove();
+    }).catch(e => setError(e.message));
+    return () => { disposed = true; subscription?.remove(); };
+  }, [user.id, refreshReminders]);
+  async function saveSchedule(at: string) {
+    if (!schedule) return;
+    if (schedule.kind === 'routine') { await delayRoutine(user.id, { ...schedule, at }); setRoutineReload(value => value + 1); }
+    else await api('/api/' + (schedule.kind === 'special' ? 'anniversaries' : 'tasks') + '/' + schedule.id, 'PUT', schedule.kind === 'special' ? { reminderAt: at } : { dueDate: at });
+    refreshReminders(); refreshTasks(); await load();
+  }
+
   const entries = useSelection(async ids => {
-    if (editor?.item && ids.includes(editor.item.id)) setEditor(null);
+    if (editor?.item && ids.includes(editor.item.id)) closeEditor();
     if (!dates) refreshTasks();
     await load();
   });
@@ -48,6 +117,33 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   }, 'All tasks in these collections will also be deleted.');
   const entryItem = (item: Task | Anniversary): SelectionItem => ({ id: item.id, name: item.name, endpoint: '/api/' + (dates ? 'anniversaries' : 'tasks') + '/' + item.id });
   const collectionItem = (list: { id: string; name: string }): SelectionItem => ({ id: list.id, name: list.name, endpoint: '/api/lists/' + list.id });
+  function closeEditor() {
+    if (navigation.canGoBack()) navigation.goBack();
+    setEditor(null);
+  }
+  function openEditor(next: Editor) {
+    setEditor(next);
+    if (next.kind !== 'collection') navigation.navigate('EntityEditor');
+  }
+  function closeRoutineEditor() {
+    if (navigation.canGoBack()) navigation.goBack();
+    setRoutineEditor(null);
+  }
+  function openRoutineEditor(routine: RoutineSummary | null) {
+    setRoutineEditor({ routine });
+    navigation.navigate('RoutineEditor');
+  }
+  const routineSelection = useSelection(async ids => {
+    for (const id of ids) await clearRoutineDelays(user.id, id);
+    closeRoutineEditor(); setRoutineReload(value => value + 1);
+  }, 'Deleting a routine removes its entire schedule and completion history.');
+  async function saveRoutine(details: RoutineDetails) {
+    const routine = routineEditor?.routine;
+    await api('/api/routines' + (routine ? '/' + routine.id : ''), routine ? 'PUT' : 'POST', { ...details, ...(routine ? { version: routine.version } : {}) });
+    if (routine) await clearRoutineDelays(user.id, routine.id);
+    setRoutineReload(value => value + 1); closeRoutineEditor();
+  }
+
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -65,8 +161,9 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
 
   const refreshActive = useCallback(() => {
     refreshTasks();
+    refreshReminders();
     void refresh();
-  }, [refresh, refreshTasks]);
+  }, [refresh, refreshTasks, refreshReminders]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => { if (state === 'active') refreshActive(); });
     return () => listener.remove();
@@ -79,8 +176,11 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
       const { task: updated } = await api<{ task: Task }>('/api/tasks/' + task.id, 'PUT', {
         status: task.status === 'completed' ? 'pending' : 'completed',
       });
-      setLists(previous => applyTaskCountChange(previous, task, updated));
-      taskPages.updateTask(task, updated);
+      if (legacyTasks) await refresh();
+      else {
+        setLists(previous => applyTaskCountChange(previous, task, updated));
+        taskPages.updateTask(task, updated);
+      }
     }
     catch (e) { setError((e as Error).message); }
     finally { pending.current = false; setBusy(false); }
@@ -88,23 +188,23 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   async function saveEntity(body: Record<string, unknown>) {
     if (!editor) return;
     const route = editor.kind === 'collection' ? 'lists' : editor.kind === 'anniversary' ? 'anniversaries' : 'tasks';
-    const result = await api<{ list?: CollectionSummary; task?: Task }>(`/api/${route}${editor.item ? '/' + editor.item.id : ''}`, editor.item ? 'PUT' : 'POST',
+    const result = await api<{ list?: CollectionResponse; task?: Task }>(`/api/${route}${editor.item ? '/' + editor.item.id : ''}`, editor.item ? 'PUT' : 'POST',
       { ...body, ...(editor.kind === 'collection' ? {} : { listId: active?.id }) });
     if (result.list) setSelected(result.list.id);
-    setEditor(null);
-    if (editor.kind === 'task' && result.task) {
+    closeEditor();
+    if (editor.kind === 'task' && result.task && !legacyTasks) {
       setLists(previous => applyTaskCountChange(previous, editor.item, result.task));
       taskPages.saveTask(result.task, editor.item);
     } else await refresh();
   }
   function chooseList(id: string) { entries.clear(); collections.clear(); setSelected(id); setFilters(defaultFilters); setDrawer(false); }
-  function newItem() { setEditor({ kind: dates ? 'anniversary' : 'task' }); }
+  function newItem() { openEditor({ kind: dates ? 'anniversary' : 'task' }); }
 
   const sidebar = <View style={[s.flex, { backgroundColor: colors.card }]}>
     <View style={[s.between, { padding: 12, borderBottomWidth: 1, borderColor: colors.border }]}><Brand /><View style={s.row}><ThemeToggle />{width < 768 && <IconButton icon={X} label="Close navigation" onPress={() => setDrawer(false)} />}</View></View>
     <ScrollView style={s.flex} contentContainerStyle={{ padding: 12, gap: 4 }}>
       <View style={s.between}><Txt muted size={12} bold style={{ paddingLeft: 10, letterSpacing: 1 }}>COLLECTIONS</Txt>
-        <IconButton icon={Plus} label="New collection" onPress={() => { setDrawer(false); setEditor({ kind: 'collection' }); }} /></View>
+        <IconButton icon={Plus} label="New collection" onPress={() => { setDrawer(false); openEditor({ kind: 'collection' }); }} /></View>
       {[...lists.filter(l => l.type === 'regular'), ...lists.filter(l => l.type !== 'regular').sort((a, b) => a.type.localeCompare(b.type))].map(list => {
         const Icon = list.type === 'routine' ? Repeat : list.type === 'anniversary' ? CalendarDays : Folder;
         const selected = active?.id === list.id;
@@ -117,7 +217,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
             onAccessibilityAction={({ nativeEvent }) => {
               if (list.type !== 'regular') return;
               if (nativeEvent.actionName === 'select') collections.toggle(collectionItem(list));
-              if (nativeEvent.actionName === 'edit') { setDrawer(false); setEditor({ kind: 'collection', item: list }); }
+              if (nativeEvent.actionName === 'edit') { setDrawer(false); openEditor({ kind: 'collection', item: list }); }
             }} onLongPress={list.type === 'regular' ? () => collections.toggle(collectionItem(list)) : undefined}
             onPress={() => collections.items.length && list.type === 'regular' ? collections.toggle(collectionItem(list)) : chooseList(list.id)} style={[s.row, { flex: 1, paddingLeft: 10, minHeight: 40 }]}>
             {collections.items.length > 0 && list.type === 'regular' && <View style={{ width: 18, height: 18, borderWidth: 1, borderColor: colors.accent, borderRadius: 4 }}>{collections.items.some(item => item.id === list.id) && <Check size={16} color={colors.accent} />}</View>}
@@ -151,7 +251,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   const refreshControl = <RefreshControl refreshing={refreshing} onRefresh={refreshActive} tintColor={colors.secondary} />;
   const collectionHeader = <View style={{ gap: 12, marginBottom: active && !loading ? 12 : 0 }}>
     <ErrorMessage message={error} retry={refreshActive} />
-    {loading ? <Skeleton /> : !active ? <Empty title="No collection selected" description="Choose a collection or create one to start organizing your tasks." action="New collection" onPress={() => setEditor({ kind: 'collection' })} />
+    {loading ? <Skeleton /> : !active ? <Empty title="No collection selected" description="Choose a collection or create one to start organizing your tasks." action="New collection" onPress={() => openEditor({ kind: 'collection' })} />
       : <>
         <View style={s.between}><View style={{ flexShrink: 1 }}><Txt accessibilityRole="header" size={20} bold style={s.title}>{active.name}</Txt>
           <Txt muted>{dates ? `Tracking ${active.anniversaries?.length ?? 0} recurring dates` : `${total} ${total === 1 ? 'task' : 'tasks'} · ${completed} done`}</Txt></View>
@@ -170,13 +270,13 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
 
   function renderTask({ item: task, index }: { item: Task; index: number }) {
     const first = index === 0;
-    const last = index === taskPages.tasks.length - 1;
+    const last = index === visibleTasks.length - 1;
     return <Panel style={{
       borderTopLeftRadius: first ? 6 : 0, borderTopRightRadius: first ? 6 : 0,
       borderBottomLeftRadius: last ? 6 : 0, borderBottomRightRadius: last ? 6 : 0,
       borderTopWidth: first ? 1 : 0,
     }}>
-      <SelectableRow item={entryItem(task)} selection={entries} onEdit={() => setEditor({ kind: 'task', item: task })}><View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, paddingVertical: 12, borderColor: colors.border }}>
+      <SelectableRow item={entryItem(task)} selection={entries} onEdit={() => openEditor({ kind: 'task', item: task })}><View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, paddingVertical: 12, borderColor: colors.border }}>
         {!entries.items.length && <Pressable accessibilityRole="checkbox" accessibilityLabel={`Mark ${task.name} ${task.status === 'completed' ? 'incomplete' : 'complete'}`} accessibilityState={{ checked: task.status === 'completed', disabled: busy }} disabled={busy}
           onPress={event => { event.stopPropagation(); void toggleTask(task); }} style={s.iconButton}>
           <View style={{ width: 18, height: 18, borderWidth: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center', borderColor: task.status === 'pending' ? colors.secondary : colors.accent, backgroundColor: task.status === 'completed' ? colors.accent : 'transparent' }}>
@@ -191,7 +291,14 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
     </Panel>;
   }
 
-  return <View style={[s.flex, { flexDirection: 'row', backgroundColor: colors.background }]}>
+  const entityForm = editor ? (<EntityEditor editor={editor} remindersEnabled={notifications.supported ? notifications.status === 'enabled' : undefined}
+      onClose={closeEditor} onSave={saveEntity} onDelete={editor.item ? () => {
+      if (!editor.item) return;
+      if (editor.kind === 'collection') collections.requestDelete([collectionItem(editor.item)]);
+      else entries.requestDelete([entryItem(editor.item as Task | Anniversary)]);
+    } : undefined} />) : null;
+
+  const workspace = <View style={[s.flex, { flexDirection: 'row', backgroundColor: colors.background }]}>
     <Pattern />
     {width >= 768 && <View style={{ width: 240, borderRightWidth: 1, borderColor: colors.border }}>{sidebar}</View>}
     <View style={s.flex}>
@@ -202,19 +309,24 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
             {!dates && !routine && <><Txt muted>Collections</Txt><ChevronRight size={14} color={colors.secondary} /></>}
             <Txt numberOfLines={1} style={s.flex}>{active.name}</Txt></>}
         </View>
+        {notifications.supported && <IconButton icon={Bell} label="Notifications" onPress={() => setShowNotifications(true)} />}
       </View>
-      {routine ? <Routines /> : dates ? (
+      {routine ? <Routines userId={user.id} revision={routineReload} onEditRoutine={openRoutineEditor} /> : dates ? (
         <ScrollView style={s.flex} refreshControl={refreshControl} contentContainerStyle={contentStyle}>
           {collectionHeader}
-          {visibleDates.length ? <Panel>{visibleDates.map((date, i) => <SelectableRow key={date.id} item={entryItem(date)} selection={entries} onEdit={() => setEditor({ kind: 'anniversary', item: date })}><View style={[s.row, { alignItems: 'flex-start', padding: 12, gap: 12, borderTopWidth: i ? 1 : 0, borderColor: colors.border }]}>
+          {visibleDates.length ? <Panel>{visibleDates.map((date, i) => <SelectableRow key={date.id} item={entryItem(date)} selection={entries} onEdit={() => openEditor({ kind: 'anniversary', item: date })}><View style={[s.row, { alignItems: 'flex-start', padding: 12, gap: 12, borderTopWidth: i ? 1 : 0, borderColor: colors.border }]}>
                 <View style={{ width: 44, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.muted }}>
                   <Txt mono muted size={12}>{new Date(date.date).toLocaleDateString('en-US', { month: 'short' }).toUpperCase()}</Txt><Txt mono size={16}>{new Date(date.date).getDate()}</Txt>
                 </View><View style={[s.flex, { gap: 4, paddingTop: 2 }]}><Txt medium>{date.name}</Txt>{date.description && <Txt muted>{date.description}</Txt>}
-                  <Txt mono size={12} muted style={{ marginTop: 4 }}>{daysUntil(date.date) === 0 ? 'Today' : daysUntil(date.date) === 1 ? 'Tomorrow' : `in ${daysUntil(date.date)} days`}</Txt></View></View></SelectableRow>)}</Panel> : emptyCollection}
+                  <Txt mono size={12} muted style={{ marginTop: 4 }}>{daysUntil(date.date) === 0 ? 'Today' : daysUntil(date.date) === 1 ? 'Tomorrow' : `in ${daysUntil(date.date)} days`}</Txt>
+                  {date.reminderAt && new Date(date.reminderAt).getTime() > now && <View style={[s.row, { gap: 4 }]}>
+                    <Bell size={12} color={colors.secondary} />
+                    <Txt muted size={12}>{new Date(date.reminderAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</Txt>
+                  </View>}</View></View></SelectableRow>)}</Panel> : emptyCollection}
         </ScrollView>
       ) : (
         <FlatList key={active?.id} style={s.flex} contentContainerStyle={contentStyle}
-          data={taskPages.tasks} keyExtractor={task => task.id} renderItem={renderTask}
+          data={visibleTasks} keyExtractor={task => task.id} renderItem={renderTask}
           refreshControl={refreshControl} onEndReached={taskPages.loadMore} onEndReachedThreshold={0.4}
           onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
             // A fast scroll can reach the end before FlatList renders its last cell.
@@ -233,11 +345,26 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
       {entries.bar}
     </View>
     {drawer && width < 768 && <Sheet drawer title="Workspace" onClose={() => setDrawer(false)}>{sidebar}</Sheet>}
-    {editor && <EntityEditor editor={editor} onClose={() => setEditor(null)} onSave={saveEntity} onDelete={editor.item ? () => {
-      if (!editor.item) return;
-      if (editor.kind === 'collection') collections.requestDelete([collectionItem(editor.item)]);
-      else entries.requestDelete([entryItem(editor.item as Task | Anniversary)]);
-    } : undefined} />}
+    {showNotifications && <Sheet title="Notifications" onClose={() => setShowNotifications(false)}>
+      <Txt muted>Tasks notify at their deadline, routines at their scheduled time, and special dates at the reminder time you choose.</Txt>
+      <ErrorMessage message={notifications.error} retry={notifications.refresh} />
+      {notifications.status === 'checking' && !notifications.error && <Skeleton />}
+      {notifications.status === 'off' && <Button primary disabled={notifications.busy} onPress={notifications.enable}>Enable notifications</Button>}
+      {notifications.status === 'enabled' && <Txt>Notifications are on for this device.</Txt>}
+      {notifications.status === 'blocked' && <Txt>Allow notifications in your device settings to receive reminders.</Txt>}
+      {(notifications.status === 'enabled' || notifications.status === 'blocked') && (
+        <Button onPress={() => void Linking.openSettings().catch(() => setError('Could not open device settings.'))}>Open device settings</Button>
+      )}
+      {notifications.status === 'enabled' && notifications.exact !== 'granted' && (
+        <Txt muted>Android may delay reminders unless you allow exact alarms.</Txt>
+      )}
+      {notifications.status === 'enabled' && notifications.exact === 'ask' && (
+        <Button disabled={notifications.busy} onPress={notifications.enableExact}>Allow exact alarms</Button>
+      )}
+      {notifications.hasMore && <Txt muted>The next {reminderLimit} reminders are scheduled. Open Planforio regularly to keep the queue up to date.</Txt>}
+    </Sheet>}
+    {schedule && <Reschedule target={schedule} onClose={() => setSchedule(null)} onSave={saveSchedule} />}
+    {editor?.kind === 'collection' && entityForm}
     {draft && <Sheet title="Search & filters" onClose={() => setDraft(null)} footer={<><Button onPress={() => setDraft(null)}>Cancel</Button><Button primary onPress={() => { setFilters(draft); setDraft(null); }}>Apply</Button></>}>
       {!dates && <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderColor: colors.border }}>{[{ value: 'all', label: 'All tasks' }, ...options('pending', 'in_progress', 'completed')].map(option => <Pressable key={option.value} accessibilityRole="tab" accessibilityState={{ selected: draft.status === option.value }} onPress={() => setDraft({ ...draft, status: option.value })}
         style={{ flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2, borderColor: draft.status === option.value ? colors.accent : 'transparent' }}><Txt medium muted={draft.status !== option.value} size={13}>{option.label}</Txt></Pressable>)}</View>}
@@ -248,8 +375,18 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
         <IconButton icon={draft.order === 'asc' ? ArrowUp : ArrowDown} label={draft.order === 'asc' ? 'Sort descending' : 'Sort ascending'} onPress={() => setDraft({ ...draft, order: draft.order === 'asc' ? 'desc' : 'asc' })} />
       </View>
     </Sheet>}
-    {collectionMenu && <Sheet title={collectionMenu.name} onClose={() => setCollectionMenu(null)}><Button icon={Pencil} onPress={() => { setEditor({ kind: 'collection', item: collectionMenu }); setCollectionMenu(null); }}>Rename</Button>
+    {collectionMenu && <Sheet title={collectionMenu.name} onClose={() => setCollectionMenu(null)}><Button icon={Pencil} onPress={() => { openEditor({ kind: 'collection', item: collectionMenu }); setCollectionMenu(null); }}>Rename</Button>
       <Button icon={Trash2} destructive onPress={() => { collections.requestDelete([collectionItem(collectionMenu)]); setCollectionMenu(null); }}>Delete collection</Button></Sheet>}
-    {entries.dialog}{collections.dialog}
   </View>;
+  return <NavigationContainer ref={navigation} theme={{ ...(dark ? DarkTheme : DefaultTheme), colors: { ...(dark ? DarkTheme : DefaultTheme).colors, background: colors.background, card: colors.card, text: colors.foreground, border: colors.border, primary: colors.accent } }}>
+    <View style={s.flex}>
+      <Stack.Navigator screenOptions={{ headerShown: false, animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Screen name="Workspace">{() => workspace}</Stack.Screen>
+        <Stack.Screen name="EntityEditor">{() => entityForm}</Stack.Screen>
+        <Stack.Screen name="RoutineEditor">{() => routineEditor ? <RoutineEditor routine={routineEditor.routine} onClose={closeRoutineEditor} onSave={saveRoutine}
+          onDelete={routineEditor.routine ? () => routineSelection.requestDelete([{ id: routineEditor.routine!.id, name: routineEditor.routine!.name, endpoint: '/api/routines/' + routineEditor.routine!.id }]) : undefined} /> : null}</Stack.Screen>
+      </Stack.Navigator>
+      {entries.dialog}{collections.dialog}{routineSelection.dialog}
+    </View>
+  </NavigationContainer>;
 }

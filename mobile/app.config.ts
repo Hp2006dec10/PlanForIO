@@ -7,6 +7,7 @@ const config: ExpoConfig = {
   ios: { supportsTablet: true, bundleIdentifier: 'com.planforio.mobile' },
   android: {
     package: 'com.planforio.mobile',
+    permissions: ['android.permission.SCHEDULE_EXACT_ALARM'],
     adaptiveIcon: {
       backgroundColor: '#18181b',
       foregroundImage: './assets/adaptive-icon.png',
@@ -14,6 +15,6 @@ const config: ExpoConfig = {
     },
   },
   web: { favicon: './assets/brand.png' },
-  plugins: ['expo-secure-store', 'expo-font', '@react-native-community/datetimepicker'],
+  plugins: ['expo-secure-store', 'expo-font', '@react-native-community/datetimepicker', 'expo-notifications', 'expo-background-task'],
 };
 export default config;

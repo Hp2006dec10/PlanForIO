@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, View } from 'react-native';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, CircleHelp, Plus, SlidersHorizontal, Undo2 } from 'lucide-react-native';
-import { formatRoutineDate, formatRoutineTime, occurrenceKey, type RoutineDetails, type RoutineOccurrence, type RoutineSummary, type RoutineView } from '../../lib/routineSchedule';
+import { formatRoutineDate, formatRoutineTime, occurrenceKey, type RoutineOccurrence, type RoutineSummary, type RoutineView } from '../../lib/routineSchedule';
 import { api } from './api';
 import { Button, Empty, ErrorMessage, Field, Panel, Select, Sheet, Skeleton, Txt, options, s, useTheme } from './ui';
-import RoutineEditor from './RoutineEditor';
+import { clearRoutineDelays, readRoutineDelays } from './reminderNotifications';
 import RoutineCalendar from './RoutineCalendar';
 import { SelectableRow, useSelection } from './Selection';
 
 interface RoutineData { routines: RoutineSummary[]; occurrences: RoutineOccurrence[]; nextCursor: string | null }
 const initialFilters = { search: '', status: 'all' };
-export default function Routines() {
+export default function Routines({ userId, revision, onEditRoutine }: { userId: string; revision: number; onEditRoutine: (routine: RoutineSummary | null) => void }) {
   const { colors } = useTheme();
+  const [delays, setDelays] = useState<Record<string, { at: string }>>({});
   const [view, setView] = useState<RoutineView>('today');
   const [pages, setPages] = useState<string[]>([]);
   const [data, setData] = useState<RoutineData | null>(null);
@@ -19,13 +20,12 @@ export default function Routines() {
   const [reload, setReload] = useState(0);
   const [filters, setFilters] = useState(initialFilters);
   const [draft, setDraft] = useState<typeof filters | null>(null);
-  const [editor, setEditor] = useState<{ routine: RoutineSummary | null } | null>(null);
   const [calendar, setCalendar] = useState<RoutineSummary | null>(null);
   const [guide, setGuide] = useState(false);
   const [busy, setBusy] = useState(false);
   const actionPending = useRef(false);
   const selection = useSelection(async ids => {
-    if (editor?.routine && ids.includes(editor.routine.id)) setEditor(null);
+    for (const id of ids) await clearRoutineDelays(userId, id);
     setData(null); setReload(v => v + 1);
   }, 'Deleting a routine removes its entire schedule and completion history.');
   const selectionItem = (routine: RoutineSummary) => ({ id: routine.id, name: routine.name, endpoint: '/api/routines/' + routine.id });
@@ -38,7 +38,8 @@ export default function Routines() {
       fetching = true;
       try {
         const next = await api<RoutineData>(`/api/routines?view=${view}${cursor ? '&cursor=' + cursor : ''}`, 'GET', undefined, controller.signal);
-        if (!controller.signal.aborted) { setData(next); setError(''); }
+        const delayed = await readRoutineDelays(userId);
+        if (!controller.signal.aborted) { setDelays(delayed); setData(next); setError(''); }
       } catch (e) { if (!controller.signal.aborted) setError((e as Error).message); }
       finally { fetching = false; }
     }
@@ -48,16 +49,11 @@ export default function Routines() {
     const timer = setInterval(() => { if (AppState.currentState === 'active') void load(); }, 60_000);
     const listener = AppState.addEventListener('change', state => { if (state === 'active') void load(); });
     return () => { controller.abort(); clearInterval(timer); listener.remove(); };
-  }, [view, cursor, reload]);
-  async function save(details: RoutineDetails) {
-    const routine = editor?.routine;
-    await api('/api/routines' + (routine ? '/' + routine.id : ''), routine ? 'PUT' : 'POST', { ...details, ...(routine ? { version: routine.version } : {}) });
-    setEditor(null); setReload(v => v + 1);
-  }
+  }, [view, cursor, reload, userId, revision]);
   async function changeStatus(row: RoutineOccurrence, status: 'completed' | 'skipped' | 'pending') {
     if (actionPending.current) return;
     actionPending.current = true; setBusy(true); setError('');
-    try { await api('/api/routines/' + row.routineId, 'PATCH', { date: row.date, time: row.time, status }); setReload(v => v + 1); }
+    try { await api('/api/routines/' + row.routineId, 'PATCH', { date: row.date, time: row.time, status }); await clearRoutineDelays(userId, row.routineId, occurrenceKey(row)); setReload(v => v + 1); }
     catch (e) { setError((e as Error).message); }
     finally { actionPending.current = false; setBusy(false); }
   }
@@ -70,7 +66,7 @@ export default function Routines() {
   }) ?? [];
   const groups = [...new Set(rows.map(row => row.date))];
   return <View style={s.flex}><ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-    <View style={s.between}><Txt size={20} bold style={s.title}>Routine</Txt><View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}><Button icon={CircleHelp} onPress={() => setGuide(true)}>How routines work</Button><Button primary icon={Plus} onPress={() => setEditor({ routine: null })}>Add routine</Button></View></View>
+    <View style={s.between}><Txt size={20} bold style={s.title}>Routine</Txt><View style={[s.row, { gap: 8, flexWrap: 'wrap' }]}><Button icon={CircleHelp} onPress={() => setGuide(true)}>How routines work</Button><Button primary icon={Plus} onPress={() => onEditRoutine(null)}>Add routine</Button></View></View>
     <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderColor: colors.border }}>
       {(['today', 'upcoming', 'history', 'schedules'] as const).map(id => <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: view === id }} onPress={() => { selection.clear(); setView(id); setPages([]); setFilters(initialFilters); }}
         style={{ paddingHorizontal: 10, paddingVertical: 12, borderBottomWidth: 2, borderColor: view === id ? colors.accent : 'transparent' }}><Txt size={14} muted={view !== id}>{id.replace(/^./, c => c.toUpperCase())}</Txt></Pressable>)}
@@ -79,7 +75,7 @@ export default function Routines() {
     <ErrorMessage message={error} retry={() => setReload(v => v + 1)} />
     {!data && !error && <Skeleton />}
     {data && (view === 'schedules' ? summaries.length === 0 : rows.length === 0) && <Empty title={!data.routines.length ? 'No routines yet' : view === 'today' ? 'No routines scheduled today' : view === 'history' ? 'No routine history yet' : 'No matching routines on this page'} description={!data.routines.length ? 'Add a routine to see each scheduled occurrence here.' : 'Open Schedules to view and edit your repeat rules.'} />}
-    {view === 'schedules' && summaries.length > 0 && <Panel>{summaries.map((routine, i) => <SelectableRow key={routine.id} item={selectionItem(routine)} selection={selection} onEdit={() => setEditor({ routine })}
+    {view === 'schedules' && summaries.length > 0 && <Panel>{summaries.map((routine, i) => <SelectableRow key={routine.id} item={selectionItem(routine)} selection={selection} onEdit={() => onEditRoutine(routine)}
       actions={<View style={s.row}><Button icon={CalendarDays} onPress={() => setCalendar(routine)}>Calendar</Button></View>}><View style={{ padding: 12, gap: 8, borderTopWidth: i ? 1 : 0, borderColor: colors.border }}>
       <Txt bold>{routine.name}</Txt>{routine.notes && <Txt muted>{routine.notes}</Txt>}
       <Txt mono size={12} muted>{routine.nextDate ? 'Next scheduled · ' + formatRoutineDate(routine.nextDate) : 'Schedule ended'}</Txt>
@@ -89,24 +85,24 @@ export default function Routines() {
     {view !== 'schedules' && groups.map(date => <View key={date} style={{ gap: 6 }}><Txt mono muted size={12}>{formatRoutineDate(date)}</Txt>
       <Panel>{rows.filter(row => row.date === date).map((row, i) => {
         const routine = byId.get(row.routineId);
-        const inlineUndo = view === 'history' && row.recorded;
+        const inlineUndo = (view === 'history' || view === 'today') && row.recorded;
         // The pending guard is accessed only inside the press handler.
         // eslint-disable-next-line react-hooks/refs
         const undo = row.recorded && <Button icon={Undo2} disabled={busy || !row.canUndo} onPress={() => void changeStatus(row, 'pending')}>Undo</Button>;
         if (!routine) return null;
-        return <SelectableRow key={occurrenceKey(row)} item={selectionItem(routine)} selection={selection} onEdit={() => setEditor({ routine })}
+        return <SelectableRow key={occurrenceKey(row)} item={selectionItem(routine)} selection={selection} onEdit={() => onEditRoutine(routine)}
           trailingAction={inlineUndo ? undo : undefined}
           actions={!inlineUndo && (row.recorded || view !== 'upcoming') ? <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 6 }}>
             {row.recorded ? undo : <>
-              {row.skipBehavior !== 'overdue' && <Button disabled={busy} onPress={() => void changeStatus(row, 'skipped')}>{row.skipBehavior === 'postpone' ? 'Postpone to tomorrow' : 'Mark missed'}</Button>}
-              <Button icon={Check} disabled={busy} onPress={() => void changeStatus(row, 'completed')}>Complete</Button>
+              <Button disabled={busy} onPress={() => void changeStatus(row, 'skipped')}>Skip</Button>
+              <Button icon={Check} disabled={busy} onPress={() => void changeStatus(row, 'completed')}>Mark completed</Button>
             </>}
           </View> : undefined}><View style={{ padding: 12, gap: 8, borderTopWidth: i ? 1 : 0, borderColor: colors.border }}>
           <View style={[s.row, { alignItems: 'flex-start' }]}>
             <View style={[s.flex, { gap: 8 }]}>
               <Txt bold>{routine?.name}</Txt>
               {routine?.notes ? <Txt muted>{routine.notes}</Txt> : null}
-              <Txt mono size={12} muted>{formatRoutineTime(row.time)}{row.status !== 'pending' ? ' · ' + row.status : ''}</Txt>
+              <Txt mono size={12} muted>{delays[occurrenceKey(row)] ? new Date(delays[occurrenceKey(row)].at).toLocaleString() + ' � Rescheduled' : formatRoutineTime(row.time)}{row.status !== 'pending' ? ' · ' + row.status : ''}</Txt>
             </View>
           </View>
         </View></SelectableRow>;
@@ -118,7 +114,6 @@ export default function Routines() {
     </View>}
     </ScrollView>
     {selection.bar}
-    {editor && <RoutineEditor routine={editor.routine} onSave={save} onClose={() => setEditor(null)} onDelete={editor.routine ? () => selection.requestDelete([selectionItem(editor.routine!)]) : undefined} />}
     {calendar && <Sheet fixedHeight title={calendar.name} onClose={() => setCalendar(null)} footer={<Button primary onPress={() => setCalendar(null)}>Done</Button>}><RoutineCalendar routine={calendar} /></Sheet>}
     {guide && <Sheet title="How routines work" onClose={() => setGuide(false)} footer={<Button primary onPress={() => setGuide(false)}>Got it</Button>}>
       <Txt muted>Choose when a routine repeats and ends. Use All day for one occurrence without a set time, or add specific times.</Txt>
