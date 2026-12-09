@@ -168,6 +168,10 @@ Use this flow when you want the app to run without your computer, Metro, or USB.
 
 Deploy the current repository using your hosting provider's deployment workflow. Configure the production `DATABASE_URL`, `SESSION_SECRET`, and SMTP settings on that host, with a database matching the current Prisma schema. Do not use your development database.
 
+For Supabase on a serverless host such as Vercel, use the shared pooler for the host's `DATABASE_URL`: keep the working Session pooler URL's `aws-...pooler.supabase.com` host and credentials, but change its port from `5432` to `6543` for transaction mode. This shared pooler supports IPv4. A transaction URL with a `db....supabase.co` host uses the dedicated pooler and requires IPv6 or the IPv4 add-on. Session mode reserves a database connection per client and can produce `EMAXCONNSESSION` when multiple app instances exhaust the pool. Redeploy after updating the environment variable.
+
+The application limits each instance's local PostgreSQL pool to one connection and reuses its Prisma client within that process. This reduces connection usage; it does not replace transaction pooling across serverless instances. Prisma 7 pool limits are configured in `lib/db.ts`, rather than with `connection_limit` URL parameters.
+
 
 Before building the APK, confirm the deployed `/api/reminders` endpoint exists. An unauthenticated request should return 401; a 404 means the deployment does not include the endpoint.
 
