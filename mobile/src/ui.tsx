@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import {
-  Image, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet,
+  Animated, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet,
   Text, TextInput, View, useWindowDimensions, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,11 +11,11 @@ import { ChevronDown, Moon, Sun, X, type LucideIcon } from 'lucide-react-native'
 const palettes = {
   light: { background: 'hsl(240,10%,97.5%)', foreground: 'hsl(240,10%,4%)', card: '#ffffff',
     primary: 'hsl(240,6%,10%)', onPrimary: 'hsl(0,0%,98%)', muted: 'hsl(240,5%,96%)',
-    secondary: 'hsl(240,4%,45%)', border: 'hsl(240,6%,90%)', accent: 'hsl(24,95%,48%)',
+    secondary: 'hsl(240,4%,45%)', border: 'hsl(240,6%,90%)', accent: 'hsl(292,69%,49%)',
     destructive: 'hsl(0,72%,42%)', success: 'hsl(142,71%,45%)', warning: 'hsl(38,92%,50%)' },
   dark: { background: 'hsl(240,10%,3.9%)', foreground: 'hsl(0,0%,98%)', card: 'hsl(240,10%,6.5%)',
     primary: 'hsl(0,0%,98%)', onPrimary: 'hsl(240,6%,10%)', muted: 'hsl(240,4%,14%)',
-    secondary: 'hsl(240,5%,65%)', border: 'hsl(240,4%,16%)', accent: 'hsl(24,95%,53%)',
+    secondary: 'hsl(240,5%,65%)', border: 'hsl(240,4%,16%)', accent: 'hsl(292,84%,73%)',
     destructive: 'hsl(0,84%,68%)', success: 'hsl(142,70%,50%)', warning: 'hsl(38,92%,50%)' },
 };
 const Theme = createContext({ colors: palettes.dark, dark: true, toggle: () => {} });
@@ -66,7 +66,7 @@ export function Button({ children, onPress, primary = false, disabled = false, i
   children: ReactNode; onPress: () => void; primary?: boolean; disabled?: boolean; icon?: LucideIcon; destructive?: boolean;
 }) {
   const { colors } = useTheme();
-  const color = destructive ? colors.destructive : primary ? 'hsl(240,10%,4%)' : colors.foreground;
+  const color = destructive ? colors.destructive : primary ? colors.background : colors.foreground;
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={event => { event.stopPropagation(); onPress(); }}
     style={({ pressed }) => [s.button, { backgroundColor: primary ? colors.accent : colors.card,
       minHeight: primary ? 40 : 36, borderColor: primary ? colors.accent : colors.border, opacity: disabled ? 0.45 : pressed ? 0.7 : 1 }]}>
@@ -150,15 +150,32 @@ export function Sheet({ title, children, onClose, footer, headerAction, drawer =
     });
   }
 
-  const swipe = PanResponder.create({
-    onMoveShouldSetPanResponder: (_, g) => drawer && g.dx < -20 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-    onPanResponderRelease: (_, g) => { if (g.dx < -60) onClose(); },
-  });
+  const drawerWidth = Math.min(320, width - 32);
+  const drawerX = useRef(new Animated.Value(0)).current;
+  const draggingDrawer = useRef(false);
+  const drawerOffset = useRef(0);
+  const drawerSnapStyle = Platform.OS === 'web' ? { scrollSnapAlign: 'start', scrollSnapStop: 'always' } : {};
+  const drawerPagerStyle = { ...s.flex, ...(Platform.OS === 'web' ? { scrollSnapType: 'x mandatory' } : {}) };
+  const drawerStyle = { ...drawerSnapStyle, width: drawerWidth, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: colors.card, borderRightWidth: 1, borderColor: colors.border };
 
   if (drawer) return <Modal transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
-    <View style={s.flex} {...swipe.panHandlers}>
-      <Pressable accessibilityLabel="Close navigation" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.55)' }]} />
-      <View accessibilityViewIsModal style={{ width: Math.min(320, width - 32), flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: colors.card, borderRightWidth: 1, borderColor: colors.border }}>{children}</View>
+    <View style={s.flex}>
+      <Animated.View testID="sidebar-backdrop" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.55)', opacity: drawerX.interpolate({ inputRange: [0, drawerWidth], outputRange: [1, 0], extrapolate: 'clamp' }) }]} />
+      <Animated.ScrollView horizontal snapToOffsets={[0, drawerWidth]} disableIntervalMomentum decelerationRate="fast" bounces={false} overScrollMode="never" directionalLockEnabled showsHorizontalScrollIndicator={false}
+        style={drawerPagerStyle} contentContainerStyle={{ alignItems: 'stretch' }} scrollEventThrottle={16}
+        onTouchStart={() => { draggingDrawer.current = true; }}
+        onTouchEnd={() => { draggingDrawer.current = false; if (drawerOffset.current >= drawerWidth - 1) onClose(); }}
+        onTouchCancel={() => { draggingDrawer.current = false; }}
+        onScrollBeginDrag={() => { draggingDrawer.current = true; }}
+        onScrollEndDrag={() => { draggingDrawer.current = false; }}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: drawerX } } }], { useNativeDriver: Platform.OS !== 'web', listener: (event: { nativeEvent: { contentOffset: { x: number } } }) => {
+          drawerOffset.current = event.nativeEvent.contentOffset.x;
+          if (!draggingDrawer.current && drawerOffset.current >= drawerWidth - 1) onClose();
+        } })}
+        onMomentumScrollEnd={({ nativeEvent }) => { if (nativeEvent.contentOffset.x >= drawerWidth - 1) onClose(); }}>
+        <View testID="sidebar-drawer" accessibilityViewIsModal style={drawerStyle}>{children}</View>
+        <Pressable testID="sidebar-dismiss" accessibilityLabel="Close navigation" onPress={onClose} style={{ width, ...drawerSnapStyle }} />
+      </Animated.ScrollView>
     </View>
   </Modal>;
   return <Modal transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>

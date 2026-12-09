@@ -85,7 +85,7 @@ export async function getRoutineCalendar(userId: string, id: string, month: stri
   return { today, occurrences: routineOccurrences(id, rules, routine.outcomes, start, end, today, 31) };
 }
 
-export async function getRoutineView(userId: string, view: RoutineView, cursor?: string) {
+export async function getRoutineView(userId: string, view: RoutineView, cursor?: string, pageSize = pageDays) {
   const saved = await prisma.routine.findMany({
     where: { list: { userId, type: 'routine' } },
     include: withSchedules,
@@ -120,18 +120,18 @@ export async function getRoutineView(userId: string, view: RoutineView, cursor?:
     }
     if (view === 'today') {
       const lower = cursor ?? firstRoutineDate;
-      rows.push(...occurrences(routine, lower, today, pageDays + 1, false, true));
-      rows.push(...occurrences(routine, today, today, pageDays + 1).filter(row => row.status !== 'pending' && row.status !== 'overdue' && row.date >= lower));
-    } else rows.push(...occurrences(routine, from, through, pageDays + 1, history));
+      rows.push(...occurrences(routine, lower, today, pageSize + 1, false, true));
+      rows.push(...occurrences(routine, today, today, pageSize + 1).filter(row => row.status !== 'pending' && row.status !== 'overdue' && row.date >= lower));
+    } else rows.push(...occurrences(routine, from, through, pageSize + 1, history));
   }
 
   const dates = Array.from(new Set(rows.map(row => row.date))).sort();
   if (history) dates.reverse();
-  const visibleDates = new Set(dates.slice(0, pageDays));
+  const visibleDates = new Set(dates.slice(0, pageSize));
   const visible = rows.filter(row => visibleDates.has(row.date)).sort((a, b) => (
     (history ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)) || a.time.localeCompare(b.time)
   ));
-  const nextCursor = dates[pageDays] ?? null;
+  const nextCursor = dates[pageSize] ?? null;
 
   return { routines, occurrences: visible, nextCursor };
 }

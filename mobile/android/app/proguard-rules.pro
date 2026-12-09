@@ -12,3 +12,8 @@
 -keep class com.facebook.react.turbomodule.** { *; }
 
 # Add any project specific keep options here:
+
+# Room creates generated databases through their no-argument constructor.
+-keepclassmembers class * extends androidx.room.RoomDatabase {
+    public <init>();
+}

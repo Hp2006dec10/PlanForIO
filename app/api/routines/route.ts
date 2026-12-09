@@ -10,8 +10,9 @@ export function GET(request: Request) {
     const query = new URL(request.url).searchParams;
     const view = viewSchema.safeParse(query.get('view') ?? 'today');
     const cursor = routineDate.optional().safeParse(query.get('cursor') ?? undefined);
-    if (!view.success || !cursor.success) throw new RoutineError('Invalid routine view or date.');
-    return getRoutineView(userId, view.data, cursor.data);
+    const days = query.has('days') ? z.coerce.number().int().min(1).max(14).safeParse(query.get('days')) : null;
+    if (!view.success || !cursor.success || days && !days.success) throw new RoutineError('Invalid routine view or date.');
+    return getRoutineView(userId, view.data, cursor.data, days?.data);
   });
 }
 

@@ -296,7 +296,7 @@ export default function RoutineCollection() {
                         <button type="button" className="button-secondary" disabled={busy !== null || !row.canUndo} aria-label={'Undo ' + label}
                           title={!row.canUndo ? 'Undo later occurrences first' : undefined}
                           onClick={() => void changeStatus(row, 'pending')}>
-                          <Undo2 aria-hidden="true" className="size-3.5" /> Undo
+                          Undo
                         </button>
                       ) : (
                         <>

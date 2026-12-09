@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Platform, Pressable, Switch, View } from 'react-native';
 import { Plus, Trash2, X } from 'lucide-react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { lastRoutineDate, routineDetailsSchema, routineToday, weekdays, type RoutineDetails, type RoutineRule, type RoutineSummary } from '../../lib/routineSchedule';
 import { Button, ErrorMessage, Field, IconButton, Select, Txt, options, s, useTheme } from './ui';
 import EditorPage from './EditorPage';
@@ -14,7 +15,6 @@ export default function RoutineEditor({ routine, onSave, onClose, onDelete }: {
 }) {
   const { colors } = useTheme();
   const [name, setName] = useState(routine?.name ?? '');
-  const [notes, setNotes] = useState(routine?.notes ?? '');
   const [rule, setRule] = useState<RoutineRule>(() => {
     if (routine) return { ...routine.rule, slots: routine.rule.slots.map(slot => slot.times[0] === '' ? { ...slot, times: [] } : slot) };
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -27,11 +27,18 @@ export default function RoutineEditor({ routine, onSave, onClose, onDelete }: {
   const pending = useRef(false);
   // An empty list is all-day in the editor so an unfinished time can stay visible.
   const hasBlankTime = rule.slots.some(slot => slot.times.some(time => !time.trim()));
-  const details = routineDetailsSchema.safeParse({ name, notes: notes.trim() || null, rule: {
+  const details = routineDetailsSchema.safeParse({ name, notes: routine?.notes ?? null, rule: {
     ...rule, slots: rule.slots.map(slot => slot.times.length ? slot : { ...slot, times: [''] }),
   } });
   function field<K extends keyof RoutineRule>(key: K, value: RoutineRule[K]) { setRule(prev => ({ ...prev, [key]: value })); }
   function setTimes(times: string[]) { field('slots', rule.slots.map(slot => ({ ...slot, times }))); }
+  const [editingTime, setEditingTime] = useState<number | null>(null);
+  const timeDate = (time: string) => {
+    const [hour = '09', minute = '00'] = time.split(':');
+    const date = new Date(); date.setHours(Number(hour), Number(minute), 0, 0); return date;
+  };
+  const setTime = (index: number, date: Date) => setTimes((rule.slots[0]?.times ?? []).map((time, i) => i === index
+    ? `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` : time));
   async function save() {
     if (pending.current) return;
     if (hasBlankTime) return setError('Enter a time or turn on All day.');
@@ -46,7 +53,6 @@ export default function RoutineEditor({ routine, onSave, onClose, onDelete }: {
     footer={<><Button disabled={busy} onPress={close}>Cancel</Button><Button primary disabled={busy} onPress={() => void save()}>{busy ? 'Saving…' : routine ? 'Save changes' : 'Add routine'}</Button></>}>
     <ErrorMessage message={error} />
     <Field label="Routine name" value={name} onChangeText={setName} maxLength={100} placeholder="e.g. Evening walk" />
-    <Field label="Notes (optional)" value={notes} onChangeText={setNotes} multiline maxLength={1000} />
     <DateField label="Start date" dateOnly value={rule.startDate} onChange={value => field('startDate', value)} />
     <Select label="Ends" value={ending} options={[{ value: 'never', label: 'Never' }, { value: 'date', label: 'On a date' }, { value: 'count', label: 'After completions' }]} onChange={value => {
       setEnding(value); setRule(prev => ({ ...prev, endDate: value === 'date' ? prev.startDate : lastRoutineDate, totalOccurrences: value === 'count' ? 10 : null }));
@@ -77,7 +83,14 @@ export default function RoutineEditor({ routine, onSave, onClose, onDelete }: {
             {...(Platform.OS === 'web' ? { activeThumbColor: colors.background } : {})}
             ios_backgroundColor={colors.border} onValueChange={value => setTimes(value ? [] : ['09:00'])} />
         </View>
-        {slot.times.map((time, index) => <View key={index} style={s.row}><View style={s.flex}><Field label={`Time ${index + 1}`} value={time} placeholder="HH:mm" autoCapitalize="none" onChangeText={value => setTimes(slot.times.map((t, i) => i === index ? value : t))} /></View>
+        {slot.times.map((time, index) => <View key={index} style={s.row}><View style={s.flex}><Txt medium>Time {index + 1}</Txt>
+          {Platform.OS === 'web' ? <input aria-label={`Time ${index + 1}`} type="time" value={time} onChange={event => setTimes(slot.times.map((t, i) => i === index ? event.target.value : t))}
+            style={{ color: colors.foreground, background: colors.background, border: `1px solid ${colors.border}`, borderRadius: 4, padding: 10, minHeight: 40, font: 'inherit' }} />
+            : <Pressable accessibilityRole="button" accessibilityLabel={`Time ${index + 1}: ${time}`} onPress={() => setEditingTime(index)} style={[s.button, { minHeight: 40, backgroundColor: colors.background, borderColor: colors.border }]}><Txt>{timeDate(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</Txt></Pressable>}
+          {editingTime === index && Platform.OS !== 'web' && <DateTimePicker mode="time" value={timeDate(time)} display={Platform.OS === 'ios' ? 'spinner' : 'clock'}
+            onValueChange={(_, date) => { if (date) setTime(index, date); if (Platform.OS !== 'ios') setEditingTime(null); }} onDismiss={() => setEditingTime(null)} />}
+          {editingTime === index && Platform.OS === 'ios' && <Button onPress={() => setEditingTime(null)}>Done</Button>}
+        </View>
           {slot.times.length > 1 && <IconButton icon={X} label="Remove time" onPress={() => setTimes(slot.times.filter((_, i) => i !== index))} />}</View>)}
         {!allDay && slot.times.length < 12 && rule.skipBehavior !== 'postpone' && <Button icon={Plus} onPress={() => {
           const next = hourOptions.find(time => !slot.times.includes(time));

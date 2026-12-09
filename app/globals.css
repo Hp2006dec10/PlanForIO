@@ -20,9 +20,9 @@
   --muted: 240 5% 96%;
   --muted-foreground: 240 4% 45%;
 
-  /* Single Accent: Crisp Studio Orange (#EA580C) */
-  --accent: 24 95% 48%;
-  --accent-foreground: 240 10% 4%;
+  /* Single accent: Magenta */
+  --accent: 292 69% 49%;
+  --accent-foreground: 0 0% 98%;
 
   /* Semantic Feedback */
   --destructive: 0 72% 42%;
@@ -33,7 +33,7 @@
   /* Crisp 1px solid borders */
   --border: 240 6% 90%;
   --input: 240 6% 90%;
-  --ring: 24 95% 48%;
+  --ring: 292 69% 49%;
 
   /* Radius: sharp and technical 6px card, 4px controls per DESIGN.md */
   --radius: 0.375rem;
@@ -66,8 +66,8 @@
   --muted: 240 4% 14%;
   --muted-foreground: 240 5% 65%;
 
-  /* Single Accent: Crisp Studio Orange (#F97316) */
-  --accent: 24 95% 53%;
+  /* Lighter magenta keeps active states legible on dark surfaces. */
+  --accent: 292 84% 73%;
   --accent-foreground: 240 10% 4%;
 
   /* Semantic Feedback */
@@ -79,7 +79,7 @@
   /* Crisp 1px solid borders */
   --border: 240 4% 16%;
   --input: 240 4% 18%;
-  --ring: 24 95% 53%;
+  --ring: 292 84% 73%;
 
   --radius: 0.375rem;
 

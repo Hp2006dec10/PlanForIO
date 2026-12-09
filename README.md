@@ -219,43 +219,6 @@ npx expo run:ios --configuration Release --device
 
 Set the HTTPS backend URL in `mobile/.env` first and select the connected iPhone. Configure signing in Xcode if prompted. App Store distribution additionally requires distribution signing and archive/upload setup.
 
-## Mobile pages and sessions
-
-Task, special-date, and routine add/edit forms use full-screen React Navigation native-stack pages. Back, Android Back, and Cancel return to the previous workspace screen. Saving or deleting returns there as well. The mounted workspace preserves its collection, filters, scroll position, and routine tab. Date/time and selection dialogs open above the page.
-
-Date-and-time fields use a shared dialog with a swipeable calendar, a tappable time indicator that opens the platform time picker, and one confirmation. Cancel keeps the previous value. Task due times, special-date reminders, and custom notification rescheduling use it. Date-only and recurring time-only fields keep their own controls. Swipe left for the next month and right for the previous month in the combined picker and routine calendars; arrows are also available.
-
-The navigation uses `@react-navigation/native`, `@react-navigation/native-stack`, and Expo-compatible `react-native-screens`. After native dependency or configuration changes, rebuild from `mobile/` using `npx expo run:android --device`; reloading JavaScript alone does not add native modules.
-
-Native sign-in and OTP verification return a signed credential when `x-planforio-client: native` is present. The app stores it in iOS Keychain / Android secure storage and sends it as a Bearer token. Native credentials do not automatically expire; manual sign-out removes the local credential, but does not centrally revoke an issued stateless token. Invalid credentials clear the local session. Browser sessions use HTTP-only cookies and expire after seven days.
-
-`/api/auth/me` returns the user's public profile and a persistent credential for native clients. Both frontends use the same ownership checks and API routes. Built-in collections are initialized for users who first sign in on mobile. Lists refresh when foregrounded or pulled to refresh; routine views refresh when foregrounded and every minute while active. Shared scheduling helpers live in `lib/`; Metro watches that directory and resolves runtime dependencies from `mobile/node_modules`.
-
-## Check mobile behavior
-
-- Open Notifications and allow notifications. On Android, allow exact alarms when offered.
-- Sign in, close and reopen the app, and confirm the session persists. Manual sign-out clears the local credential and device notifications.
-- Notifications offer Mark completed and Reschedule for tasks; Mark completed, Skip, and Reschedule for routines; and Remind later for special dates. Reschedule and Remind later appear only in notifications; use Edit for changes inside the app.
-- Confirm Reschedule/Remind later dismisses the notification before opening the time-selection dialog. Test while the app is open and closed. Check 5/10/30 minutes, 9 AM/6 PM/9 PM, and custom date/time, initially today.
-- Confirm the changed notification arrives, Skip follows the routine's missed behavior, and swiping left closes the sidebar.
-
-Task deadline and special-date reminder changes save to the backend. Routine rescheduling currently stores a reminder override on that device and preserves repeat rules; overrides do not synchronize to other devices. The app queues the next 60 notifications. Scheduled notifications can fire while it is closed; reopen it to replenish the queue.
-
-On Android, task notification completion runs in the background. Offline completions are stored locally and retried on refresh or by a system background job. Android controls retry timing, with a requested minimum interval of 15 minutes. On iOS, completing from a notification opens the app.
-
-Android dismissal before app launch uses an Expo native-source patch applied by the mobile `postinstall` script during `npm ci`. Rebuild the native app when this patch changes. It fails explicitly if the upstream launcher changes so dismissal ordering can be reviewed.
-
-Check native notifications, date/time pickers, keyboard, safe areas, and accessibility on a phone. A browser preview does not verify background notification delivery. Browser requests to a separate backend origin need a development proxy or a deliberate CORS policy; native networking does not have this browser restriction.
-
-## Troubleshooting
-
-- **Could not refresh reminders / endpoint 404:** check `EXPO_PUBLIC_API_URL`. For local USB development, use the variable and both running terminals shown above. For a hosted URL, deploy the backend that includes `/api/reminders`.
-- **Backend reports missing tables or columns:** confirm the backend uses the development database initialized in step 3. Restart the backend after schema changes so its generated Prisma client is current.
-- **Cannot connect to backend:** confirm port 3000 is running and rerun `adb reverse tcp:3000 tcp:3000` after reconnecting USB.
-- **Cannot connect to Metro:** confirm port 8081 is running, rerun its USB forwarding command, and open the installed development app. A standalone release APK does not connect to Metro.
-- **Sign-in stops working after switching backends:** sign in again. Local and hosted backends may have different databases and session secrets.
-- **Changed API URL is ignored:** stop Metro, set the variable in the same terminal that starts it, then restart with `--clear`. For a release APK, rebuild and reinstall it with the intended HTTPS URL.
-
 ## Checks
 
 Run these from the repository root:
@@ -283,44 +246,6 @@ npx expo install --check
 npx expo export --platform android --platform ios
 ```
 
-### Editor navigation checks with mocked data
-
-These checks use browser API fixtures, with no real account or database writes. Start the preview in one terminal:
-
-```powershell
-cd 'D:\Code n Develop\my-projects\todo-list-app\mobile'
-npm run web -- --port 8086
-```
-
-In a second terminal:
-
-```powershell
-cd 'D:\Code n Develop\my-projects\todo-list-app\mobile'
-npx playwright install chromium
-node tests/editor-navigation.cjs
-```
-
-This verifies page presentation, picker stacking, Back/Cancel, saving, deletion, and routine-tab preservation at phone and tablet widths. Screenshots are saved under the ignored `mobile/artifacts/` directory. Native Back and keyboard behavior need a phone check.
-
-### Browser integration checks with the real backend
-
-Start the local backend on port 3000 as described above. In a second terminal, start the browser renderer on port 8081 using that backend:
-
-```powershell
-cd 'D:\Code n Develop\my-projects\todo-list-app\mobile'
-$env:EXPO_PUBLIC_API_URL = 'http://127.0.0.1:3000'
-npm run web -- --port 8081
-```
-
-In a third terminal:
-
-```powershell
-cd 'D:\Code n Develop\my-projects\todo-list-app\mobile'
-npx playwright install chromium
-npm run test:integration
-```
-
-This test uses the root `.env` database connection to create an isolated verified account, exercises the actual API, saves responsive screenshots under `mobile/artifacts/`, and deletes the account and its data in `finally`. It does not send emails. Its browser-only transport bridge handles CORS for the check. Use a development database. Stop any previous Metro process before starting another server on port 8081.
 
 ## Project structure
 

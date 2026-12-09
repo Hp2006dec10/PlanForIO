@@ -105,7 +105,7 @@ TaskManager.defineTask(retryTask, async () => {
 export async function registerTaskNotificationActions() {
   const reschedule = { identifier: rescheduleAction, buttonTitle: 'Reschedule', options: { opensAppToForeground: true } };
   await Notifications.setNotificationCategoryAsync(taskCategory, [{ identifier: completeAction, buttonTitle: 'Mark completed', options: { opensAppToForeground: Platform.OS !== 'android' } }, reschedule]);
-  await Notifications.setNotificationCategoryAsync(routineCategory, [{ identifier: completeAction, buttonTitle: 'Mark completed', options: { opensAppToForeground: true } }, { identifier: skipAction, buttonTitle: 'Skip', options: { opensAppToForeground: true } }, reschedule]);
+  await Notifications.setNotificationCategoryAsync(routineCategory, [{ identifier: completeAction, buttonTitle: 'Done', options: { opensAppToForeground: true } }, { identifier: skipAction, buttonTitle: 'Skip', options: { opensAppToForeground: true } }, reschedule]);
   await Notifications.setNotificationCategoryAsync(specialCategory, [{ ...reschedule, buttonTitle: 'Remind later' }]);
   await Notifications.registerTaskAsync(actionTask);
 }
