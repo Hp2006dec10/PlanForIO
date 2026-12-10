@@ -31,6 +31,7 @@ const db = {
     deleteMany: async ({ where }) => { saved.outcomes = saved.outcomes.filter(row => row.date !== where.date || row.time !== where.time); },
   },
   routineOccurrenceOverride: {
+    findMany: async () => saved.overrides,
     upsert: async ({ create, update }) => {
       const existing = saved.overrides.find(row => row.date === create.date && row.time === create.time);
       if (existing) Object.assign(existing, update); else saved.overrides.push(create);

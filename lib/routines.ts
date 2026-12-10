@@ -196,8 +196,11 @@ function withOwnedRoutine<T>(
       FOR UPDATE OF r
     `;
     if (!owned) throw new RoutineError('Routine not found.', 404);
-    const routine = await tx.routine.findUniqueOrThrow({ where: { id }, include: withSchedules });
-    return operation(tx, routine);
+    const routine = await tx.routine.findUniqueOrThrow({
+      where: { id }, include: { schedules: withSchedules.schedules, outcomes: true },
+    });
+    const overrides = await tx.routineOccurrenceOverride.findMany({ where: { routineId: id } });
+    return operation(tx, { ...routine, overrides });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }
 
