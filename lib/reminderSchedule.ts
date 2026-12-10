@@ -3,6 +3,7 @@ export type Reminder = {
   kind: 'task' | 'routine' | 'special';
   name: string;
   at: string;
+  listId?: string;
 };
 
 export const reminderLimit = 60;

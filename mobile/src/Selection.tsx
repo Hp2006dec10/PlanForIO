@@ -57,14 +57,14 @@ export function useSelection(onDeleted: (ids: string[]) => Promise<void>, warnin
   };
 }
 
-export function SelectableRow({ item, selection, onEdit, children, actions, trailingAction }: {
-  item: SelectionItem; selection: ReturnType<typeof useSelection>; onEdit: () => void; children: ReactNode; actions?: ReactNode; trailingAction?: ReactNode;
+export function SelectableRow({ item, selection, onEdit, children, actions, trailingAction, accessibilityHint }: {
+  item: SelectionItem; selection: ReturnType<typeof useSelection>; onEdit: () => void; children: ReactNode; actions?: ReactNode; trailingAction?: ReactNode; accessibilityHint?: string;
 }) {
   const { colors } = useTheme();
   const selecting = selection.items.length > 0;
   const checked = selection.items.some(row => row.id === item.id);
   return <View style={{ backgroundColor: checked ? colors.muted : 'transparent' }}><View style={{ flexDirection: 'row', alignItems: 'flex-start' }}><Pressable disabled={selection.busy} accessibilityRole={selecting ? 'checkbox' : 'button'} accessibilityLabel={item.name}
-    accessibilityHint={selecting ? 'Tap to change selection' : 'Tap to edit. Long press to select.'}
+    accessibilityHint={selecting ? 'Tap to change selection' : accessibilityHint ?? 'Tap to edit. Long press to select.'}
     accessibilityState={{ checked: selecting ? checked : undefined, selected: checked }}
     aria-checked={selecting ? checked : undefined} aria-selected={checked}
     accessibilityActions={[{ name: 'select', label: 'Select' }, { name: 'edit', label: 'Edit' }]}

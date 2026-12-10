@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, ChevronLeft, ChevronRight, Pencil, Plus, Repeat, Undo2 } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Repeat, Undo2 } from 'lucide-react';
 import { FilterSelect, ListSearch } from '@/app/components/ListFilters';
 import ResponsiveListFilters from '@/app/components/ResponsiveListFilters';
+import EditorDialog from '@/app/components/EditorDialog';
 import {
-  formatRoutineDate, formatRoutineTime, occurrenceKey, routineToday, scheduledDays, shiftDate,
+  formatRoutineDate, formatRoutineTime, occurrenceDate, occurrenceKey, occurrenceTime, routineTime24, routineToday, scheduledDays, shiftDate,
   type RoutineAction, type RoutineDetails, type RoutineOccurrence, type RoutineStatus, type RoutineSummary, type RoutineView,
 } from '@/lib/routineSchedule';
 import RoutineEditor from './RoutineEditor';
@@ -24,7 +25,7 @@ const statusLabels: Record<RoutineStatus, string> = {
 };
 
 type RoutineList = { routines: RoutineSummary[]; occurrences: RoutineOccurrence[]; nextCursor: string | null };
-const defaultFilters = { search: '', status: 'all' };
+const defaultFilters = { search: '', status: 'all', sort: 'time', group: 'none' };
 
 async function routineRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
@@ -41,14 +42,21 @@ function writeRoutine(url: string, method: 'POST' | 'PUT' | 'PATCH', body: objec
   });
 }
 
-export default function RoutineCollection() {
+export default function RoutineCollection({ userId }: { userId: string }) {
   const [view, setView] = useState<RoutineView>('today');
   const [pages, setPages] = useState<string[]>([]);
   const cursor = pages[pages.length - 1];
-  const query = new URLSearchParams({ view, ...(cursor ? { cursor } : {}) }).toString();
+  const query = new URLSearchParams({ view, ...(view === 'upcoming' || view === 'history' ? { days: '3' } : {}), ...(cursor ? { cursor } : {}) }).toString();
   const [result, setResult] = useState<{ query: string; data: RoutineList | null; error: string } | null>(null);
   const [reload, setReload] = useState(0);
   const [filters, setFilters] = useState(defaultFilters);
+  const [reschedule, setReschedule] = useState<{ row: RoutineOccurrence; routine: RoutineSummary } | null>(null);
+  const [targetDate, setTargetDate] = useState('');
+  const [targetTime, setTargetTime] = useState('09:00');
+  const [rescheduleError, setRescheduleError] = useState('');
+  const [savingIteration, setSavingIteration] = useState(false);
+  const [collapsedDates, setCollapsedDates] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [editor, setEditor] = useState<{ routine: RoutineSummary | null } | null>(null);
   const [editorError, setEditorError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -60,10 +68,32 @@ export default function RoutineCollection() {
   const loadError = result?.query === query ? result.error : '';
   const statusOptions = [
     { value: 'all', label: 'All statuses' },
-    ...(view === 'history' ? ['missed', 'overdue', 'completed', 'postponed'] as const
-      : view === 'today' ? ['pending', 'overdue', 'completed', 'missed', 'postponed'] as const : ['pending'] as const)
+    ...(['pending', 'overdue', 'completed', 'missed', 'postponed'] as const)
       .map(value => ({ value, label: statusLabels[value] })),
   ];
+
+  useEffect(() => {
+    let disposed = false;
+    async function migrate() {
+      const key = 'routine-delays-' + userId;
+      const saved = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, { at: string }>;
+      let moved = 0;
+      let failed = 0;
+      for (const [id, reminder] of Object.entries(saved)) {
+        const [routineId, date, time] = id.split('/');
+        if (!routineId || !date || time === undefined || !reminder?.at) { delete saved[id]; continue; }
+        try {
+          await writeRoutine('/api/routines/' + routineId, 'POST', { date, time, targetAt: reminder.at });
+          delete saved[id]; moved++;
+        } catch { failed++; }
+      }
+      localStorage.setItem(key, JSON.stringify(saved));
+      if (!disposed && moved) setReload(value => value + 1);
+      if (!disposed && failed) setActionError('Some previous routine reschedules could not be restored. Please retry when connected.');
+    }
+    void migrate().catch(error => { if (!disposed) setActionError((error as Error).message); });
+    return () => { disposed = true; };
+  }, [userId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -99,7 +129,7 @@ export default function RoutineCollection() {
   function changeView(next: RoutineView) {
     setView(next);
     setPages([]);
-    setFilters(previous => ({ ...previous, status: 'all' }));
+    setFilters(previous => ({ ...previous, status: 'all', sort: 'time', group: 'none' }));
     setActionError('');
   }
 
@@ -152,21 +182,137 @@ export default function RoutineCollection() {
     }
   }
 
+  function openReschedule(row: RoutineOccurrence, routine: RoutineSummary) {
+    setTargetDate(occurrenceDate(row, routine.rule.timeZone));
+    setTargetTime(row.rescheduledAt ? routineTime24(row.rescheduledAt, routine.rule.timeZone) : row.time || '09:00');
+    setRescheduleError('');
+    setReschedule({ row, routine });
+  }
+
+  async function saveReschedule(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reschedule) return;
+    setSavingIteration(true); setRescheduleError('');
+    try {
+      await writeRoutine('/api/routines/' + reschedule.row.routineId, 'POST', {
+        date: reschedule.row.date, time: reschedule.row.time, targetDate, targetTime,
+      });
+      setReschedule(null);
+      setReload(previous => previous + 1);
+    } catch (error) { setRescheduleError((error as Error).message); }
+    finally { setSavingIteration(false); }
+  }
+
   const search = filters.search.trim().toLowerCase();
   const hasFilters = Boolean(search || filters.status !== 'all');
   const routineById = new Map(data?.routines.map(routine => [routine.id, routine]));
+  const displayDate = (row: RoutineOccurrence) => {
+    const routine = routineById.get(row.routineId);
+    return routine ? occurrenceDate(row, routine.rule.timeZone) : row.date;
+  };
+  const displayTime = (row: RoutineOccurrence) => {
+    const routine = routineById.get(row.routineId);
+    return routine && row.rescheduledAt ? new Intl.DateTimeFormat('en-GB', { timeZone: routine.rule.timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(row.rescheduledAt)) : row.time;
+  };
   const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const matches = (routine: RoutineSummary) => routine.name.toLowerCase().includes(search) || routine.notes?.toLowerCase().includes(search);
-  const visibleSchedules = data?.routines.filter(matches) ?? [];
+  const visibleSchedules = (data?.routines.filter(matches) ?? []).sort((a, b) => filters.sort === 'name' ? a.name.localeCompare(b.name)
+    : (a.nextDate ?? '9999').localeCompare(b.nextDate ?? '9999') || a.name.localeCompare(b.name));
   const visibleRows = data?.occurrences.filter(row => {
     const routine = routineById.get(row.routineId);
     return routine && matches(routine) && (filters.status === 'all' || filters.status === row.status);
   }) ?? [];
+  const sortedRows = [...visibleRows].sort((a, b) => {
+    const left = routineById.get(a.routineId)!;
+    const right = routineById.get(b.routineId)!;
+    const order = filters.sort === 'name' ? left.name.localeCompare(right.name)
+      : filters.sort === 'status' ? a.status.localeCompare(b.status) : displayTime(a).localeCompare(displayTime(b));
+    return order || left.name.localeCompare(right.name) || displayTime(a).localeCompare(displayTime(b));
+  });
   const dateGroups = new Map<string, RoutineOccurrence[]>();
-  for (const row of visibleRows) {
-    const group = dateGroups.get(row.date);
+  for (const row of sortedRows) {
+    const date = displayDate(row);
+    const group = dateGroups.get(date);
     if (group) group.push(row);
-    else dateGroups.set(row.date, [row]);
+    else dateGroups.set(date, [row]);
+  }
+  const datedRows = Array.from(dateGroups.entries()).sort(([a], [b]) => view === 'history' ? b.localeCompare(a) : a.localeCompare(b));
+
+  function scheduleList(routines: RoutineSummary[]) {
+    return <ul aria-label="Routine schedules" className="divide-y divide-border rounded-md border border-border bg-card">
+      {routines.map(routine => (
+        <li key={routine.id} className="flex items-start justify-between gap-3 p-3 sm:p-4">
+          <div className="min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]">
+            <h2 className="font-medium">{routine.name}</h2>
+            {routine.notes && <p className="text-muted-foreground">{routine.notes}</p>}
+            <p className="font-mono text-xs text-muted-foreground">
+              {routine.nextDate ? 'Next scheduled · ' + formatRoutineDate(routine.nextDate) : 'Schedule ended'}
+            </p>
+            <p className="text-xs text-muted-foreground">{routine.rule.timeZone}</p>
+            <p className="text-xs text-muted-foreground">
+              {routine.rule.frequency === 'monthly' ? 'Monthly' : routine.rule.frequency === 'weekly' ? 'Weekly' : `Every ${routine.rule.interval} day${routine.rule.interval === 1 ? '' : 's'}`}
+              {' · '}{routine.rule.skipBehavior === 'postpone' ? 'Flexible dates' : routine.rule.skipBehavior === 'overdue' ? 'Keeps overdue' : 'Missed when skipped'}
+            </p>
+            {routine.rule.totalOccurrences !== null && <p className="font-mono text-xs text-muted-foreground">{routine.completedCount} / {routine.rule.totalOccurrences} completed</p>}
+          </div>
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+            <RoutineCalendarDialog routine={routine} />
+            <button type="button" className="button-secondary" aria-label={'Edit ' + routine.name} onClick={() => openEditor(routine)}>
+              <Pencil aria-hidden="true" className="size-3.5" /> Edit
+            </button>
+          </div>
+        </li>
+      ))}
+    </ul>;
+  }
+
+  function occurrenceList(rows: RoutineOccurrence[]) {
+    return <ul className="divide-y divide-border rounded-md border border-border bg-card">
+      {rows.map(row => {
+        const routine = routineById.get(row.routineId)!;
+        const key = occurrenceKey(row);
+        const logged = row.recorded;
+        const label = routine.name + ', ' + occurrenceTime(row, routine.rule.timeZone) + ', ' + formatRoutineDate(displayDate(row));
+        return (
+          <li key={key} aria-busy={busy === key} className="relative flex flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:flex-nowrap sm:px-4">
+            <button type="button" className="absolute inset-0 z-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+              aria-label={'Open iteration ' + label} onClick={() => openReschedule(row, routine)} />
+            <div className="pointer-events-none relative z-10 min-w-0 basis-full space-y-1 sm:basis-auto sm:flex-1">
+              <h3 className="text-sm font-medium [overflow-wrap:anywhere]">{routine.name}</h3>
+              {routine.notes && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{routine.notes}</p>}
+              <p className="font-mono text-xs text-muted-foreground tabular-nums">
+                {occurrenceTime(row, routine.rule.timeZone)}{row.rescheduledAt && ' · Rescheduled'}
+                {row.status !== 'pending' && <span className={row.status === 'missed' || row.status === 'overdue' ? 'text-destructive' : undefined}> · {statusLabels[row.status]}</span>}
+              </p>
+              {routine.rule.timeZone !== localZone && (
+                <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{routine.rule.timeZone}</p>
+              )}
+            </div>
+            <div className="pointer-events-auto relative z-10 ml-auto flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
+              {logged ? (
+                <button type="button" className="button-secondary" disabled={busy !== null || !row.canUndo} aria-label={'Undo ' + label}
+                  title={!row.canUndo ? 'Undo later occurrences first' : undefined}
+                  onClick={() => void changeStatus(row, 'pending')}>
+                  Undo
+                </button>
+              ) : (
+                <>
+                  {view !== 'upcoming' && row.skipBehavior !== 'overdue' && <button type="button" className="button-secondary" disabled={busy !== null}
+                    aria-label={(row.skipBehavior === 'postpone' ? 'Postpone ' : 'Mark missed ') + label}
+                    onClick={() => void changeStatus(row, 'skipped')}>{row.skipBehavior === 'postpone' ? 'Postpone to tomorrow' : 'Mark missed'}</button>}
+                  {view !== 'upcoming' && (
+                    <button type="button" className="button-secondary" disabled={busy !== null} aria-label={'Complete ' + label}
+                      onClick={() => void changeStatus(row, 'completed')}>
+                      <Check aria-hidden="true" className="size-3.5" /> Complete
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>;
   }
 
   return (
@@ -196,14 +342,20 @@ export default function RoutineCollection() {
         ))}
       </nav>
 
-      <ResponsiveListFilters title="Search & filters" value={filters} activeFilters={Number(Boolean(search)) + Number(filters.status !== 'all')} onChange={setFilters}>
+      <ResponsiveListFilters title="Search & filters" value={filters} activeFilters={Number(Boolean(search)) + Number(filters.status !== 'all') + Number(filters.sort !== 'time') + Number(filters.group !== 'none')} onChange={setFilters}>
         {(current, change) => (
-          <div className="flex flex-col gap-2 sm:flex-row sm:justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-between">
             <ListSearch label="Search routines" value={current.search} onChange={search => change({ ...current, search })} />
             {view !== 'schedules' && (
               <FilterSelect label="Occurrence status" value={current.status}
                 onChange={status => change({ ...current, status })} options={statusOptions} />
             )}
+            <FilterSelect label="Sort by" value={current.sort} onChange={sort => change({ ...current, sort })}
+              options={view === 'schedules' ? [{ value: 'time', label: 'Next scheduled' }, { value: 'name', label: 'Name' }]
+                : [{ value: 'time', label: 'Time' }, { value: 'name', label: 'Routine' }, { value: 'status', label: 'Status' }]} />
+            <FilterSelect label="Group by" value={current.group} onChange={group => change({ ...current, group })}
+              options={view === 'schedules' ? [{ value: 'none', label: 'None' }, { value: 'frequency', label: 'Frequency' }]
+                : [{ value: 'none', label: 'None' }, { value: 'routine', label: 'Routine' }, { value: 'status', label: 'Status' }]} />
           </div>
         )}
       </ResponsiveListFilters>
@@ -239,83 +391,51 @@ export default function RoutineCollection() {
       )}
 
       {view === 'schedules' && visibleSchedules.length > 0 && (
-        <ul aria-label="Routine schedules" className="divide-y divide-border rounded-md border border-border bg-card">
-          {visibleSchedules.map(routine => (
-            <li key={routine.id} className="flex items-start justify-between gap-3 p-3 sm:p-4">
-              <div className="min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]">
-                <h2 className="font-medium">{routine.name}</h2>
-                {routine.notes && <p className="text-muted-foreground">{routine.notes}</p>}
-                <p className="font-mono text-xs text-muted-foreground">
-                  {routine.nextDate ? 'Next scheduled · ' + formatRoutineDate(routine.nextDate) : 'Schedule ended'}
-                </p>
-                <p className="text-xs text-muted-foreground">{routine.rule.timeZone}</p>
-                <p className="text-xs text-muted-foreground">
-                  {routine.rule.frequency === 'monthly' ? 'Monthly' : routine.rule.frequency === 'weekly' ? 'Weekly' : `Every ${routine.rule.interval} day${routine.rule.interval === 1 ? '' : 's'}`}
-                  {' · '}{routine.rule.skipBehavior === 'postpone' ? 'Flexible dates' : routine.rule.skipBehavior === 'overdue' ? 'Keeps overdue' : 'Missed when skipped'}
-                </p>
-                {routine.rule.totalOccurrences !== null && <p className="font-mono text-xs text-muted-foreground">{routine.completedCount} / {routine.rule.totalOccurrences} completed</p>}
-              </div>
-              <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-                <RoutineCalendarDialog routine={routine} />
-                <button type="button" className="button-secondary" aria-label={'Edit ' + routine.name} onClick={() => openEditor(routine)}>
-                  <Pencil aria-hidden="true" className="size-3.5" /> Edit
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        filters.group === 'none' ? scheduleList(visibleSchedules)
+          : <div className="grid gap-3">
+              {[...new Set(visibleSchedules.map(routine => routine.rule.frequency))].map(group => {
+                const key = `schedule/${group}`;
+                const label = group.replace(/^./, letter => letter.toUpperCase());
+                return <section key={key}>
+                  <button type="button" aria-expanded={!collapsedGroups[key]} aria-label={`${label} routines`}
+                    onClick={() => setCollapsedGroups(previous => ({ ...previous, [key]: !previous[key] }))}
+                    className="mb-1.5 flex min-h-9 items-center gap-1.5 text-xs text-muted-foreground">
+                    <ChevronDown aria-hidden="true" className={'size-3.5 transition-transform duration-150 ' + (collapsedGroups[key] ? '-rotate-90' : '')} />
+                    {label}
+                  </button>
+                  {!collapsedGroups[key] && scheduleList(visibleSchedules.filter(routine => routine.rule.frequency === group))}
+                </section>;
+              })}
+            </div>
       )}
 
       <div className="grid gap-3">
-        {Array.from(dateGroups.entries()).map(([date, rows]) => (
+        {datedRows.map(([date, rows]) => (
           <section key={date} aria-label={formatRoutineDate(date)}>
-            <h2 className="mb-1.5 font-mono text-xs text-muted-foreground tabular-nums">
-              <time dateTime={date}>{formatRoutineDate(date)}</time>
-            </h2>
-            <ul className="divide-y divide-border rounded-md border border-border bg-card">
-              {rows.map(row => {
-                const routine = routineById.get(row.routineId)!;
-                const key = occurrenceKey(row);
-                const logged = row.recorded;
-                const label = routine.name + ', ' + formatRoutineTime(row.time) + ', ' + formatRoutineDate(row.date);
-                return (
-                  <li key={key} aria-busy={busy === key} className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:flex-nowrap sm:px-4">
-                    <div className="min-w-0 basis-full space-y-1 sm:basis-auto sm:flex-1">
-                      <h3 className="text-sm font-medium [overflow-wrap:anywhere]">{routine.name}</h3>
-                      {routine.notes && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{routine.notes}</p>}
-                      <p className="font-mono text-xs text-muted-foreground tabular-nums">
-                        {formatRoutineTime(row.time)}
-                        {row.status !== 'pending' && <span className={row.status === 'missed' || row.status === 'overdue' ? 'text-destructive' : undefined}> · {statusLabels[row.status]}</span>}
-                      </p>
-                      {routine.rule.timeZone !== localZone && (
-                        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{routine.rule.timeZone}</p>
-                      )}
-                    </div>
-                    <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
-                      {logged ? (
-                        <button type="button" className="button-secondary" disabled={busy !== null || !row.canUndo} aria-label={'Undo ' + label}
-                          title={!row.canUndo ? 'Undo later occurrences first' : undefined}
-                          onClick={() => void changeStatus(row, 'pending')}>
-                          Undo
-                        </button>
-                      ) : (
-                        <>
-                          {view !== 'upcoming' && row.skipBehavior !== 'overdue' && <button type="button" className="button-secondary" disabled={busy !== null}
-                            aria-label={(row.skipBehavior === 'postpone' ? 'Postpone ' : 'Mark missed ') + label}
-                            onClick={() => void changeStatus(row, 'skipped')}>{row.skipBehavior === 'postpone' ? 'Postpone to tomorrow' : 'Mark missed'}</button>}
-                          {view !== 'upcoming' && (
-                            <button type="button" className="button-secondary" disabled={busy !== null} aria-label={'Complete ' + label}
-                              onClick={() => void changeStatus(row, 'completed')}>
-                              <Check aria-hidden="true" className="size-3.5" /> Complete
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+            {view === 'upcoming' || view === 'history' ? (
+              <button type="button" aria-expanded={!collapsedDates[date]} aria-label={`Activities for ${formatRoutineDate(date)}`}
+                onClick={() => setCollapsedDates(previous => ({ ...previous, [date]: !previous[date] }))}
+                className="mb-1.5 flex min-h-9 items-center gap-1.5 font-mono text-xs text-muted-foreground tabular-nums">
+                <ChevronDown aria-hidden="true" className={'size-3.5 transition-transform duration-150 ' + (collapsedDates[date] ? '-rotate-90' : '')} />
+                <time dateTime={date}>{formatRoutineDate(date)}</time>
+              </button>
+            ) : <h2 className="mb-1.5 font-mono text-xs text-muted-foreground tabular-nums"><time dateTime={date}>{formatRoutineDate(date)}</time></h2>}
+            {!collapsedDates[date] && (filters.group === 'none' ? occurrenceList(rows)
+              : <div className="grid gap-2 pl-3">
+                  {[...new Set(rows.map(row => filters.group === 'routine' ? row.routineId : row.status))].map(group => {
+                    const key = `${date}/${filters.group}/${group}`;
+                    const label = filters.group === 'routine' ? routineById.get(group)?.name ?? group : statusLabels[group as RoutineStatus];
+                    return <div key={key}>
+                      <button type="button" aria-expanded={!collapsedGroups[key]} aria-label={`Activities for ${label} on ${formatRoutineDate(date)}`}
+                        onClick={() => setCollapsedGroups(previous => ({ ...previous, [key]: !previous[key] }))}
+                        className="mb-1.5 flex min-h-9 items-center gap-1.5 text-xs text-muted-foreground">
+                        <ChevronDown aria-hidden="true" className={'size-3.5 transition-transform duration-150 ' + (collapsedGroups[key] ? '-rotate-90' : '')} />
+                        {label}
+                      </button>
+                      {!collapsedGroups[key] && occurrenceList(rows.filter(row => (filters.group === 'routine' ? row.routineId : row.status) === group))}
+                    </div>;
+                  })}
+                </div>)}
           </section>
         ))}
       </div>
@@ -334,6 +454,28 @@ export default function RoutineCollection() {
       {editor && (
         <RoutineEditor routine={editor.routine} saving={saving} error={editorError} onSave={saveRoutine} onClose={() => setEditor(null)} />
       )}
+      {reschedule && <EditorDialog open title="Routine iteration" error={rescheduleError} saving={savingIteration} submitLabel="Save date and time"
+        onClose={() => setReschedule(null)} onSubmit={saveReschedule}>
+        <div className="flex items-center justify-between gap-3"><p className="text-sm font-medium">{reschedule.routine.name}</p>
+          <button type="button" className="button-secondary" onClick={() => { const routine = reschedule.routine; setReschedule(null); openEditor(routine); }}>
+            <Pencil aria-hidden="true" className="size-3.5" /> Edit routine
+          </button></div>
+        {reschedule.routine.notes && <p className="text-sm text-muted-foreground">{reschedule.routine.notes}</p>}
+        <p className="text-sm text-muted-foreground">Status: {statusLabels[reschedule.row.status]}</p>
+        <p className="font-mono text-xs text-muted-foreground">Scheduled: {formatRoutineDate(reschedule.row.date)} · {formatRoutineTime(reschedule.row.time)}</p>
+        {reschedule.row.rescheduledAt && <p className="font-mono text-xs text-muted-foreground">Now: {formatRoutineDate(occurrenceDate(reschedule.row, reschedule.routine.rule.timeZone))} · {occurrenceTime(reschedule.row, reschedule.routine.rule.timeZone)}</p>}
+        <div className="space-y-2">
+          <label htmlFor="routine-iteration-date" className="field-label">Iteration date</label>
+          <input id="routine-iteration-date" data-initial-focus required type="date" className="field-control" value={targetDate}
+            onChange={event => setTargetDate(event.target.value)} />
+        </div>
+        <div className="space-y-2">
+          <label htmlFor="routine-iteration-time" className="field-label">Time</label>
+          <input id="routine-iteration-time" required type="time" className="field-control" value={targetTime}
+            onChange={event => setTargetTime(event.target.value)} />
+        </div>
+        <p className="text-xs text-muted-foreground">Time zone: {reschedule.routine.rule.timeZone}. A missed iteration moved into the future becomes pending; a completed one stays completed.</p>
+      </EditorDialog>}
     </div>
   );
 }

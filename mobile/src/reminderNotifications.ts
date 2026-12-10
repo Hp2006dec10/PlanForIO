@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { planReminderChanges, type Reminder } from '../../lib/reminderSchedule';
-import { api, onReminderDataChanged } from './api';
+import { api, ApiError, onReminderDataChanged } from './api';
 import * as SecureStore from 'expo-secure-store';
 import { routineCategory, specialCategory, taskCategory, registerTaskNotificationActions, retryTaskCompletions, onNotificationTaskCompleted } from './taskNotificationActions';
 
@@ -18,24 +18,38 @@ type ReminderState = {
 const supported = Platform.OS === 'ios' || Platform.OS === 'android';
 const channelId = 'planforio-reminders';
 const ownerKey = 'planforioReminder';
-export async function readRoutineDelays(userId: string): Promise<Record<string, Reminder>> {
-  if (Platform.OS === 'web') return {};
-  return JSON.parse(await SecureStore.getItemAsync('routine-delays-' + userId) ?? '{}');
-}
-
-export async function delayRoutine(userId: string, reminder: Reminder) {
+export async function readRoutineDelays(userId: string): Promise<Record<string, { at: string }>> {
   const key = 'routine-delays-' + userId;
-  const saved = JSON.parse(await SecureStore.getItemAsync(key) ?? '{}');
-  saved[reminder.id] = reminder;
-  await SecureStore.setItemAsync(key, JSON.stringify(saved));
+  return JSON.parse(Platform.OS === 'web' ? localStorage.getItem(key) ?? '{}' : await SecureStore.getItemAsync(key) ?? '{}');
 }
 
 export async function clearRoutineDelays(userId: string, routineId: string, occurrenceId?: string) {
-  if (Platform.OS === 'web') return;
   const key = 'routine-delays-' + userId;
-  const saved = JSON.parse(await SecureStore.getItemAsync(key) ?? '{}');
+  const saved = await readRoutineDelays(userId);
   for (const id of Object.keys(saved)) if (occurrenceId ? id === occurrenceId : id.startsWith(routineId + '/')) delete saved[id];
-  await SecureStore.setItemAsync(key, JSON.stringify(saved));
+  if (Platform.OS === 'web') localStorage.setItem(key, JSON.stringify(saved));
+  else await SecureStore.setItemAsync(key, JSON.stringify(saved));
+}
+
+export async function migrateRoutineDelays(userId: string) {
+  const key = 'routine-delays-' + userId;
+  const saved = await readRoutineDelays(userId);
+  let moved = 0;
+  let failed = 0;
+  for (const [id, reminder] of Object.entries(saved)) {
+    const [routineId, date, time] = id.split('/');
+    if (!routineId || !date || time === undefined || !reminder?.at) { delete saved[id]; continue; }
+    try {
+      await api('/api/routines/' + routineId, 'POST', { date, time, targetAt: reminder.at });
+      delete saved[id]; moved++;
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) delete saved[id];
+      else failed++;
+    }
+  }
+  if (Platform.OS === 'web') localStorage.setItem(key, JSON.stringify(saved));
+  else await SecureStore.setItemAsync(key, JSON.stringify(saved));
+  return { moved, failed };
 }
 
 const titles = { task: 'Task due', routine: 'Routine due', special: 'Special date reminder' };
@@ -72,17 +86,16 @@ function getNotifications() {
 }
 
 async function reconcile(native: Notifications, desired: { userId: string; reminders: Reminder[] } | null, signal?: AbortSignal, exact = false) {
-  if (desired) {
-    const saved = JSON.parse(await SecureStore.getItemAsync('routine-delays-' + desired.userId) ?? '{}') as Record<string, Reminder>;
-    const delays = Object.values(saved).filter(row => Date.parse(row.at) > Date.now());
-    desired = { ...desired, reminders: [...desired.reminders.filter(row => !saved[row.id]), ...delays] };
-  }
+  const taskLists = new Map(desired?.reminders.filter(row => row.kind === 'task').map(row => [row.id, row.listId]));
   const scheduled = await native.getAllScheduledNotificationsAsync();
   const { cancel, schedule } = planReminderChanges(desired, scheduled.map(notification => ({
     identifier: notification.identifier,
     reminderKey: Platform.OS === 'android' && notification.content.data?.exactAlarm !== exact
       && typeof notification.content.data?.[ownerKey] === 'string'
       || typeof notification.content.data?.[ownerKey] === 'string' && notification.content.categoryIdentifier !== (notification.content.data?.reminderKind === 'routine' ? routineCategory : notification.content.data?.reminderKind === 'special' ? specialCategory : taskCategory)
+      || notification.content.data?.reminderKind === 'task' && (typeof notification.content.data?.listId !== 'string'
+        || taskLists.has(String(notification.content.data?.reminderId))
+          && notification.content.data?.listId !== taskLists.get(String(notification.content.data?.reminderId)))
       ? 'outdated-notification:' + notification.identifier : notification.content.data?.[ownerKey],
   })));
   for (const identifier of cancel) {
@@ -99,7 +112,8 @@ async function reconcile(native: Notifications, desired: { userId: string; remin
         title: reminder.kind === 'task' ? reminder.name : titles[reminder.kind],
         categoryIdentifier: reminder.kind === 'task' ? taskCategory : reminder.kind === 'routine' ? routineCategory : specialCategory,
         ...(reminder.kind === 'task' ? {} : { body: reminder.name }),
-        data: { [ownerKey]: key, exactAlarm: exact, reminderKind: reminder.kind }, sound: 'default',
+        data: { [ownerKey]: key, exactAlarm: exact, reminderKind: reminder.kind,
+          ...(reminder.kind === 'task' ? { reminderId: reminder.id, listId: reminder.listId } : {}) }, sound: 'default',
       },
       trigger: {
         type: native.SchedulableTriggerInputTypes.DATE, date,

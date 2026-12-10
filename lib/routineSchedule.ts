@@ -62,6 +62,11 @@ export const routineActionSchema = z.object({
   status: z.enum(['completed', 'skipped', 'pending']),
 });
 
+export const routineOccurrenceOverrideSchema = z.union([
+  z.object({ date: routineDate, time: routineTime, targetDate: routineDate, targetTime: z.iso.time({ precision: -1 }) }),
+  z.object({ date: routineDate, time: routineTime, targetAt: z.iso.datetime({ offset: true }) }),
+]);
+
 export type RoutineRule = z.infer<typeof routineRuleSchema>;
 export type RoutineDetails = z.infer<typeof routineDetailsSchema>;
 export type RoutineAction = z.infer<typeof routineActionSchema>;
@@ -83,6 +88,7 @@ export interface RoutineOccurrence {
   skipBehavior: RoutineRule['skipBehavior'];
   recorded: boolean;
   canUndo: boolean;
+  rescheduledAt?: string;
 }
 
 function dayNumber(date: string) {
@@ -120,6 +126,14 @@ export function formatRoutineDate(date: string) {
 
 export function formatRoutineTime(time: string) {
   return time ? timeFormat.format(new Date('2000-01-01T' + time + ':00Z')) : 'All day';
+}
+
+export function formatRoutineDelay(at: string, timeZone: string) {
+  const date = new Date(at);
+  return {
+    date: routineToday(timeZone, date),
+    time: new Intl.DateTimeFormat('en', { timeZone, hour: 'numeric', minute: '2-digit', hour12: true }).format(date),
+  };
 }
 
 export function scheduledDays(rule: RoutineRule, from: string, through: string, limit: number, reverse = false) {
@@ -175,4 +189,16 @@ export function scheduledDays(rule: RoutineRule, from: string, through: string, 
 
 export function occurrenceKey({ routineId, date, time }: Pick<RoutineOccurrence, 'routineId' | 'date' | 'time'>) {
   return [routineId, date, time].join('/');
+}
+
+export function occurrenceDate(row: RoutineOccurrence, timeZone: string) {
+  return row.rescheduledAt ? formatRoutineDelay(row.rescheduledAt, timeZone).date : row.date;
+}
+
+export function occurrenceTime(row: RoutineOccurrence, timeZone: string) {
+  return row.rescheduledAt ? formatRoutineDelay(row.rescheduledAt, timeZone).time : formatRoutineTime(row.time);
+}
+
+export function routineTime24(at: string, timeZone: string) {
+  return new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(at));
 }

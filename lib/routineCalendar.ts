@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { firstRoutineDate, lastRoutineDate, shiftDate, weekdayIndex, type RoutineOccurrence } from './routineSchedule';
+import { firstRoutineDate, lastRoutineDate, occurrenceDate, shiftDate, weekdayIndex, type RoutineOccurrence } from './routineSchedule';
 
 export const routineMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
   .refine(month => month >= '0001-01' && month <= '9998-12', 'Choose a valid month.');
@@ -21,15 +21,16 @@ export function calendarMonth(month: string) {
     next: end < lastRoutineDate ? next : null };
 }
 
-export function calendarStats(occurrences: RoutineOccurrence[], today: string) {
+export function calendarStats(occurrences: RoutineOccurrence[], today: string, timeZone = 'UTC') {
+  const date = (row: RoutineOccurrence) => occurrenceDate(row, timeZone);
   const completed = occurrences.filter(row => row.status === 'completed').length;
   const missed = occurrences.filter(row => row.status === 'missed' || row.status === 'skipped').length;
   const overdue = occurrences.filter(row => row.status === 'overdue').length;
   const postponed = occurrences.filter(row => row.status === 'postponed').length;
-  const due = occurrences.filter(row => row.status === 'pending' && row.date <= today).length;
-  const upcoming = occurrences.filter(row => row.status === 'pending' && row.date > today).length;
-  const decided = occurrences.filter(row => row.date <= today && ['completed', 'missed', 'skipped', 'overdue'].includes(row.status)).length;
-  const completedToDate = occurrences.filter(row => row.date <= today && row.status === 'completed').length;
+  const due = occurrences.filter(row => row.status === 'pending' && date(row) <= today).length;
+  const upcoming = occurrences.filter(row => row.status === 'pending' && date(row) > today).length;
+  const decided = occurrences.filter(row => date(row) <= today && ['completed', 'missed', 'skipped', 'overdue'].includes(row.status)).length;
+  const completedToDate = occurrences.filter(row => date(row) <= today && row.status === 'completed').length;
   return { completed, missed, overdue, postponed, due, upcoming,
     completionRate: decided ? Math.round(completedToDate / decided * 100) : null };
 }

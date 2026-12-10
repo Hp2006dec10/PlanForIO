@@ -88,6 +88,7 @@ model Routine {
   list        List                @relation(fields: [listId], references: [id], onDelete: Cascade)
   schedules   RoutineSchedule[]
   outcomes    RoutineOutcome[]
+  overrides   RoutineOccurrenceOverride[]
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
 
@@ -122,6 +123,16 @@ model RoutineOutcome {
   time      String               @db.VarChar(5)
   status    RoutineOutcomeStatus
   completedOn String?            @db.VarChar(10)
+
+  @@id([routineId, date, time])
+}
+
+model RoutineOccurrenceOverride {
+  routineId  String
+  routine    Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  date       String  @db.VarChar(10)
+  time       String  @db.VarChar(5)
+  targetAt   DateTime @db.Timestamptz(3)
 
   @@id([routineId, date, time])
 }

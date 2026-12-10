@@ -8,7 +8,7 @@ const ts = require('typescript');
 require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, filename);
-const { routineRuleSchema, scheduledDays, routineToday, firstRoutineDate, lastRoutineDate } = require('../lib/routineSchedule.ts');
+const { routineRuleSchema, scheduledDays, routineToday, formatRoutineDelay, firstRoutineDate, lastRoutineDate } = require('../lib/routineSchedule.ts');
 const { routineOccurrences } = require('../lib/routineOccurrences.ts');
 const { calendarMonth, calendarStats } = require('../lib/routineCalendar.ts');
 const { planReminderChanges, routineReminderClock } = require('../lib/reminderSchedule.ts');
@@ -27,6 +27,11 @@ test('routine reminders use the schedule timezone through daylight saving change
   assert.equal(ny('2026-03-08', '02:30').toISOString(), '2026-03-08T07:30:00.000Z');
   assert.equal(ny('2026-11-01', '01:30').toISOString(), '2026-11-01T05:30:00.000Z');
   assert.equal(routineReminderClock('Asia/Kolkata')('2026-12-07', '00:15').toISOString(), '2026-12-06T18:45:00.000Z');
+});
+
+test('rescheduled routine rows use the destination day and 12-hour time', () => {
+  assert.deepEqual(formatRoutineDelay('2026-12-10T18:30:00Z', 'Asia/Kolkata'), { date: '2026-12-11', time: '12:00 AM' });
+  assert.deepEqual(formatRoutineDelay('2026-12-10T18:30:00Z', 'America/New_York'), { date: '2026-12-10', time: '1:30 PM' });
 });
 
 test('the device queue keeps matching alerts and cancels stale, duplicate, and signed-out alerts', () => {

@@ -2,7 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import {
-  firstRoutineDate, lastRoutineDate, occurrenceKey, routineRuleSchema, routineToday, scheduledDays, shiftDate,
+  firstRoutineDate, lastRoutineDate, occurrenceDate, occurrenceKey, routineRuleSchema, routineToday, scheduledDays, shiftDate,
   type RoutineAction, type RoutineDetails, type RoutineOccurrence, type RoutineRule, type RoutineSummary, type RoutineView,
 } from './routineSchedule';
 import { routineOccurrences, ruleForDate } from './routineOccurrences';
@@ -27,7 +27,7 @@ export async function ensureRoutineList(userId: string) {
   }
 }
 
-const withSchedules = { schedules: { orderBy: { effectiveFrom: 'asc' } }, outcomes: true } satisfies Prisma.RoutineInclude;
+const withSchedules = { schedules: { orderBy: { effectiveFrom: 'asc' } }, outcomes: true, overrides: true } satisfies Prisma.RoutineInclude;
 type SavedRoutine = Prisma.RoutineGetPayload<{ include: typeof withSchedules }>;
 type Schedule = SavedRoutine['schedules'][number];
 
@@ -51,6 +51,26 @@ function occurrences(routine: SavedRoutine, from: string, through: string, limit
   return routineOccurrences(routine.id, revisions(routine), routine.outcomes, from, through, routineToday(routine.timeZone), limit, reverse, outstandingOnly);
 }
 
+function resolvedOccurrences(routine: SavedRoutine, source: RoutineOccurrence[], includeMoved = (_target: Date) => true) {
+  const rows = new Map(source.map(row => [occurrenceKey(row), row]));
+  for (const override of routine.overrides) {
+    const key = occurrenceKey({ routineId: routine.id, date: override.date, time: override.time });
+    if (!rows.has(key) && includeMoved(override.targetAt)) {
+      const original = occurrences(routine, override.date, override.date, 1).find(row => row.time === override.time);
+      if (original) rows.set(key, original);
+    }
+  }
+  const overrides = new Map(routine.overrides.map(row => [occurrenceKey({ routineId: routine.id, date: row.date, time: row.time }), row.targetAt]));
+  const today = routineToday(routine.timeZone);
+  return [...rows.values()].map(row => {
+    const target = overrides.get(occurrenceKey(row));
+    if (!target) return row;
+    const date = routineToday(routine.timeZone, target);
+    return { ...row, rescheduledAt: target.toISOString(),
+      status: row.recorded ? row.status : date < today ? row.skipBehavior === 'overdue' ? 'overdue' : 'missed' : 'pending' };
+  });
+}
+
 const pageDays = 14;
 
 export async function getRoutineReminders(userId: string, now: Date, limit: number): Promise<Reminder[]> {
@@ -58,11 +78,12 @@ export async function getRoutineReminders(userId: string, now: Date, limit: numb
   return saved.flatMap(routine => {
     const today = routineToday(routine.timeZone, now);
     const clock = routineReminderClock(routine.timeZone);
-    const rows = routineOccurrences(routine.id, revisions(routine), routine.outcomes, today, lastRoutineDate, today,
-      limit + 1, false, true, { forecastFlexible: false, timedOnly: true });
+    const rows = resolvedOccurrences(routine, routineOccurrences(routine.id, revisions(routine), routine.outcomes, today, lastRoutineDate, today,
+      limit + 1 + routine.overrides.length, false, true, { forecastFlexible: false, timedOnly: true }), target => target > now);
     return rows.flatMap(row => {
-      if (!row.time) return [];
-      const at = clock(row.date, row.time);
+      if (row.status !== 'pending' && row.status !== 'overdue') return [];
+      const at = row.rescheduledAt ? new Date(row.rescheduledAt) : row.time ? clock(row.date, row.time) : null;
+      if (!at) return [];
       return at > now ? [{ id: occurrenceKey(row), kind: 'routine' as const, name: routine.name, at: at.toISOString() }] : [];
     });
   });
@@ -82,7 +103,14 @@ export async function getRoutineCalendar(userId: string, id: string, month: stri
     const effectiveFrom = shiftDate(today, 1);
     rules = [...rules.filter(revision => revision.effectiveFrom < effectiveFrom), { effectiveFrom, rule: draft }];
   }
-  return { today, occurrences: routineOccurrences(id, rules, routine.outcomes, start, end, today, 31) };
+  const source = routineOccurrences(id, rules, routine.outcomes, start, end, today, 31);
+  return { today, occurrences: resolvedOccurrences(routine, source, target => {
+    const date = routineToday(routine.timeZone, target);
+    return date >= start && date <= end;
+  }).filter(row => {
+    const date = occurrenceDate(row, routine.timeZone);
+    return date >= start && date <= end;
+  }) };
 }
 
 export async function getRoutineView(userId: string, view: RoutineView, cursor?: string, pageSize = pageDays) {
@@ -118,18 +146,31 @@ export async function getRoutineView(userId: string, view: RoutineView, cursor?:
       from = firstRoutineDate;
       through = cursor && cursor < yesterday ? cursor : yesterday;
     }
+    const source: RoutineOccurrence[] = [];
+    const windowSize = pageSize + 1 + routine.overrides.length;
     if (view === 'today') {
       const lower = cursor ?? firstRoutineDate;
-      rows.push(...occurrences(routine, lower, today, pageSize + 1, false, true));
-      rows.push(...occurrences(routine, today, today, pageSize + 1).filter(row => row.status !== 'pending' && row.status !== 'overdue' && row.date >= lower));
-    } else rows.push(...occurrences(routine, from, through, pageSize + 1, history));
+      source.push(...occurrences(routine, lower, today, windowSize, false, true));
+      source.push(...occurrences(routine, today, today, windowSize).filter(row => row.status !== 'pending' && row.status !== 'overdue' && row.date >= lower));
+    } else source.push(...occurrences(routine, from, through, windowSize, history));
+    for (const row of resolvedOccurrences(routine, source, target => {
+      const date = routineToday(routine.timeZone, target);
+      return view === 'today' ? date <= today && (!cursor || date >= cursor)
+        : history ? date < today && date <= through : date >= from;
+    })) {
+      const date = occurrenceDate(row, routine.timeZone);
+      if (view === 'today' ? (date === today || date < today && (row.status === 'pending' || row.status === 'overdue')) && (!cursor || date >= cursor)
+        : history ? date < today && date <= through : date >= from) rows.push(row);
+    }
   }
 
-  const dates = Array.from(new Set(rows.map(row => row.date))).sort();
+  const zoneById = new Map(saved.map(routine => [routine.id, routine.timeZone]));
+  const dateOf = (row: RoutineOccurrence) => occurrenceDate(row, zoneById.get(row.routineId)!);
+  const dates = Array.from(new Set(rows.map(dateOf))).sort();
   if (history) dates.reverse();
   const visibleDates = new Set(dates.slice(0, pageSize));
-  const visible = rows.filter(row => visibleDates.has(row.date)).sort((a, b) => (
-    (history ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)) || a.time.localeCompare(b.time)
+  const visible = rows.filter(row => visibleDates.has(dateOf(row))).sort((a, b) => (
+    (history ? dateOf(b).localeCompare(dateOf(a)) : dateOf(a).localeCompare(dateOf(b))) || a.time.localeCompare(b.time)
   ));
   const nextCursor = dates[pageSize] ?? null;
 
@@ -196,6 +237,30 @@ export async function deleteRoutine(userId: string, id: string) {
   return withOwnedRoutine(userId, id, tx => tx.routine.delete({ where: { id } }));
 }
 
+export async function rescheduleRoutineOccurrence(userId: string, routineId: string, change: { date: string; time: string; targetAt: string } | { date: string; time: string; targetDate: string; targetTime: string }) {
+  return withOwnedRoutine(userId, routineId, async (tx, routine) => {
+    const { date, time } = change;
+    const original = occurrences(routine, date, date, 1).find(row => row.time === time);
+    if (!original) throw new RoutineError('This iteration is no longer on the schedule. Refresh and try again.', 409);
+    const target = 'targetAt' in change ? new Date(change.targetAt)
+      : routineReminderClock(routine.timeZone)(change.targetDate, change.targetTime);
+    if (!Number.isFinite(target.getTime())) throw new RoutineError('Choose a valid date and time.');
+    const targetDate = routineToday(routine.timeZone, target);
+    if (targetDate < firstRoutineDate || targetDate > lastRoutineDate) {
+      throw new RoutineError('Choose a valid date and time.');
+    }
+    await tx.routineOccurrenceOverride.upsert({
+      where: { routineId_date_time: { routineId, date, time } },
+      create: { routineId, date, time, targetAt: target },
+      update: { targetAt: target },
+    });
+    if (target.getTime() > Date.now() && routine.outcomes.some(row => row.date === date && row.time === time && row.status === 'skipped')
+      && original.skipBehavior === 'missed') {
+      await tx.routineOutcome.deleteMany({ where: { routineId, date, time } });
+    }
+  });
+}
+
 export async function recordRoutineOutcome(userId: string, routineId: string, { date, time, status }: RoutineAction) {
   return withOwnedRoutine(userId, routineId, async (tx, routine) => {
     const existing = routine.outcomes.find(row => row.date === date && row.time === time);
@@ -205,7 +270,9 @@ export async function recordRoutineOutcome(userId: string, routineId: string, { 
     }
     const today = routineToday(routine.timeZone);
     const rule = ruleForDate(revisions(routine), date)!;
-    if (date > today && !(status === 'pending' && existing)) {
+    const override = routine.overrides.find(row => row.date === date && row.time === time);
+    const effectiveDate = override ? routineToday(routine.timeZone, override.targetAt) : date;
+    if (effectiveDate > today && !(status === 'pending' && existing)) {
       throw new RoutineError('You can update an occurrence on or after its scheduled day.');
     }
     if (status === 'completed' && existing?.status !== 'completed' && rule.totalOccurrences !== null &&

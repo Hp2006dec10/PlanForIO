@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { calendarMonth, calendarStats, type RoutineCalendarData } from '../../lib/routineCalendar';
-import { formatRoutineTime, routineToday, weekdays, type RoutineRule, type RoutineSummary } from '../../lib/routineSchedule';
+import { occurrenceDate, occurrenceTime, routineToday, weekdays, type RoutineRule, type RoutineSummary } from '../../lib/routineSchedule';
 import { calendarSwipe } from './calendarSwipe';
 import { api } from './api';
 import { ErrorMessage, IconButton, Panel, Txt, s, useTheme } from './ui';
@@ -39,8 +39,8 @@ export default function RoutineCalendar({ routine, rule }: { routine: RoutineSum
   const current = result?.key === requestKey ? result : null;
   const { data, error } = current ?? {};
   const loading = !data && !error;
-  const stats = data ? calendarStats(data.occurrences, data.today) : null;
-  const selectedRows = data?.occurrences.filter(row => row.date === selected) ?? [];
+  const stats = data ? calendarStats(data.occurrences, data.today, routine.rule.timeZone) : null;
+  const selectedRows = data?.occurrences.filter(row => occurrenceDate(row, routine.rule.timeZone) === selected) ?? [];
   return <View style={{ gap: 12 }}>
     <View style={s.between}><IconButton icon={ChevronLeft} label="Previous month" disabled={!calendar.previous} onPress={() => changeMonth(calendar.previous)} />
       <Txt mono accessibilityLiveRegion="polite">{new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</Txt>
@@ -54,7 +54,7 @@ export default function RoutineCalendar({ routine, rule }: { routine: RoutineSum
           if (!data || !date) return <View key={i} style={[styles.cell, { borderColor: loading ? 'transparent' : colors.border }]}>
             {loading && <View style={[styles.placeholder, { width: '82%', height: 36, backgroundColor: colors.muted }]} />}
           </View>;
-          const rows = data.occurrences.filter(row => row.date === date);
+          const rows = data.occurrences.filter(row => occurrenceDate(row, routine.rule.timeZone) === date);
           return <Pressable key={date} accessibilityRole="button" accessibilityLabel={`${date}, ${rows.length} occurrences`}
             accessibilityState={{ selected: selected === date }} onPress={() => setSelected(date)} style={[styles.cell, { borderColor: selected === date ? colors.accent : colors.border, backgroundColor: date === data.today ? colors.muted : 'transparent' }]}>
             <Txt mono size={12}>{Number(date.slice(-2))}</Txt>
@@ -82,7 +82,7 @@ export default function RoutineCalendar({ routine, rule }: { routine: RoutineSum
         </View>}
       </Panel>
       {selected && data && <Panel style={{ padding: 12, gap: 8 }}><Txt mono>{selected}</Txt>
-        {selectedRows.length === 0 ? <Txt muted>Rest day</Txt> : selectedRows.map(row => <Txt key={row.time} muted>{formatRoutineTime(row.time)} · {row.status}</Txt>)}
+        {selectedRows.length === 0 ? <Txt muted>Rest day</Txt> : selectedRows.map(row => <Txt key={row.date + row.time} muted>{occurrenceTime(row, routine.rule.timeZone)} · {row.status}</Txt>)}
       </Panel>}
     </>}
   </View>;

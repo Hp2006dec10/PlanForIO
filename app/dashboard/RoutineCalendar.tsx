@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { AlertCircle, ArrowRight, Check, ChevronLeft, ChevronRight, CircleDashed, Minus, X } from 'lucide-react';
 import { calendarMonth, calendarStats, type RoutineCalendarData } from '@/lib/routineCalendar';
 import { routineOccurrences } from '@/lib/routineOccurrences';
-import { firstRoutineDate, formatRoutineDate, formatRoutineTime, occurrenceKey, routineToday, weekdays,
+import { firstRoutineDate, formatRoutineDate, occurrenceDate, occurrenceKey, occurrenceTime, routineToday, weekdays,
   type RoutineOccurrence, type RoutineRule, type RoutineStatus } from '@/lib/routineSchedule';
 
 const labels: Record<RoutineStatus | 'mixed' | 'rest' | 'due', string> = {
@@ -83,9 +83,10 @@ export default function RoutineCalendar({ routineId, rule, timeZone }: {
   const error = result?.key === requestKey ? result.error : undefined;
   const rows = data?.occurrences ?? [];
   const calendarToday = data?.today ?? today;
-  const stats = calendarStats(rows, data?.today ?? today);
-  const selectedDate = selected?.startsWith(month) ? selected : today.startsWith(month) ? today : rows[0]?.date ?? bounds.start;
-  const selectedRows = rows.filter(row => row.date === selectedDate);
+  const stats = calendarStats(rows, data?.today ?? today, timeZone);
+  const dateOf = (row: RoutineOccurrence) => occurrenceDate(row, timeZone);
+  const selectedDate = selected?.startsWith(month) ? selected : today.startsWith(month) ? today : rows[0] ? dateOf(rows[0]) : bounds.start;
+  const selectedRows = rows.filter(row => dateOf(row) === selectedDate);
   const monthsLabel = monthFormat.format(new Date(bounds.start));
 
   return (
@@ -135,10 +136,10 @@ export default function RoutineCalendar({ routineId, rule, timeZone }: {
             <tbody>{Array.from({ length: 6 }, (_, week) => (
               <tr key={week} className="h-16">{cells.slice(week * 7, week * 7 + 7).map((date, index) => {
                 if (!date) return <td key={index} />;
-                const occurrences = rows.filter(row => row.date === date);
+                const occurrences = rows.filter(row => dateOf(row) === date);
                 const status = dayStatus(occurrences, date, calendarToday);
                 const completed = occurrences.filter(row => row.status === 'completed').length;
-                const description = occurrences.length ? occurrences.map(row => `${formatRoutineTime(row.time)}: ${labels[dayStatus([row], date, calendarToday)]}`).join(', ') : 'Not scheduled';
+                const description = occurrences.length ? occurrences.map(row => `${occurrenceTime(row, timeZone)}: ${labels[dayStatus([row], date, calendarToday)]}`).join(', ') : 'Not scheduled';
                 return <td key={date} className="p-0">
                   <button type="button" aria-label={`${formatRoutineDate(date)}: ${description}`} aria-pressed={date === selectedDate}
                     aria-current={date === today ? 'date' : undefined} title={description} onClick={() => setSelected(date)}
@@ -156,15 +157,15 @@ export default function RoutineCalendar({ routineId, rule, timeZone }: {
               <StatusIcon status={status} /> {labels[status]}
             </span>)}
             {(['overdue', 'postponed', 'mixed'] as const).filter(status => status === 'mixed'
-              ? bounds.cells.some(date => date && dayStatus(rows.filter(row => row.date === date), date, calendarToday) === 'mixed')
+              ? bounds.cells.some(date => date && dayStatus(rows.filter(row => dateOf(row) === date), date, calendarToday) === 'mixed')
               : rows.some(row => row.status === status)).map(status => <span key={status} className={`flex items-center gap-1 ${statusTone(status)}`}><StatusIcon status={status} /> {labels[status]}</span>)}
           </div>
           <div aria-live="polite" className="space-y-1 border-t border-border pt-3 text-xs">
             <h4 className="font-medium">{formatRoutineDate(selectedDate)}</h4>
             {selectedRows.length ? <ul className="space-y-1 text-muted-foreground">{selectedRows.map(row => <li key={occurrenceKey(row)} className="flex flex-wrap items-center gap-2">
-              <span>{formatRoutineTime(row.time)}</span>
-              <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 ${statusSurface(dayStatus([row], row.date, calendarToday))} ${statusTone(dayStatus([row], row.date, calendarToday))}`}>
-                <StatusIcon status={dayStatus([row], row.date, calendarToday)} /> {labels[dayStatus([row], row.date, calendarToday)]}
+              <span>{occurrenceTime(row, timeZone)}</span>
+              <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 ${statusSurface(dayStatus([row], selectedDate, calendarToday))} ${statusTone(dayStatus([row], selectedDate, calendarToday))}`}>
+                <StatusIcon status={dayStatus([row], selectedDate, calendarToday)} /> {labels[dayStatus([row], selectedDate, calendarToday)]}
               </span>
             </li>)}</ul> : <p className="text-muted-foreground">Not scheduled. This day does not count as missed.</p>}
           </div>

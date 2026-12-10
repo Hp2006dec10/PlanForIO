@@ -9,6 +9,7 @@ const db = new DatabaseSync(':memory:');
 const tasks = new Map();
 const updates = [];
 const dismissed = [];
+const secure = new Map();
 let online = false;
 let account = 'owner';
 let category;
@@ -36,6 +37,7 @@ function load() {
     if (name === 'expo-background-task') return { registerTaskAsync: async () => {}, BackgroundTaskResult: { Success: 1, Failed: 2 } };
     if (name === 'expo-notifications') return notifications;
     if (name === 'expo-sqlite') return { openDatabaseSync: () => sql };
+    if (name === 'expo-secure-store') return { getItemAsync: async key => secure.get(key) ?? null, setItemAsync: async (key, value) => secure.set(key, value) };
     if (name === 'react-native') return { Platform: { OS: 'android' } };
     if (name === 'zod') return require('../node_modules/zod');
     if (name === './api') return {
@@ -57,9 +59,14 @@ function load() {
 (async () => {
   let actions = load();
   await actions.registerTaskNotificationActions();
+  assert.ok([actions.taskCategory, actions.routineCategory, actions.specialCategory].every(id => id.startsWith('planforio-')));
   assert.equal(categories.get(actions.taskCategory).actions[0].options.opensAppToForeground, false);
+  assert.deepEqual(categories.get(actions.taskCategory).actions.map(action => action.options.opensAppToForeground), [false, true]);
   assert.deepEqual(categories.get(actions.routineCategory).actions.map(action => action.identifier), ['mark-complete', 'skip', 'reschedule']);
+  assert.deepEqual(categories.get(actions.routineCategory).actions.map(action => action.options.opensAppToForeground), [false, false, true]);
   assert.equal(categories.get(actions.specialCategory).actions[0].buttonTitle, 'Remind later');
+  assert.equal(categories.get(actions.specialCategory).actions[0].identifier, 'reschedule');
+  assert.equal(categories.get(actions.specialCategory).actions[0].options.opensAppToForeground, true);
   assert.equal(categories.get(actions.taskCategory).actions[1].options.opensAppToForeground, true);
   const id = '75269866-71af-481f-b342-94bb39cefc27';
   const response = { actionIdentifier: 'mark-complete', notification: { request: {
@@ -68,6 +75,7 @@ function load() {
   await tasks.get('planforio-notification-action')({ data: response });
   assert.equal(db.prepare('SELECT state FROM completions').get().state, 'pending');
   assert.equal(updates.length, 0);
+  assert.deepEqual(dismissed, ['reminder']);
   actions = load();
   online = true;
   account = 'another-account';
@@ -76,10 +84,27 @@ function load() {
   account = 'owner';
   await actions.retryTaskCompletions();
   assert.deepEqual(updates, [{ path: '/api/tasks/' + id, method: 'PUT', body: { status: 'completed' } }]);
-  assert.deepEqual(dismissed, ['reminder']);
+  assert.deepEqual(dismissed, ['reminder', 'reminder']);
   await tasks.get('planforio-notification-action')({ data: response });
   assert.equal(updates.length, 1);
   assert.equal(db.prepare('SELECT state FROM completions').get().state, 'done');
+  const routineId = 'routine-1';
+  const occurrence = routineId + '/2026-12-10/18:00';
+  secure.set('routine-delays-owner', JSON.stringify({ [occurrence]: { id: occurrence } }));
+  const routineResponse = { actionIdentifier: 'skip', notification: { request: {
+    identifier: 'routine-reminder', content: { data: { planforioReminder: JSON.stringify(['owner', 'routine', occurrence, '', 'Walk']) } },
+  } } };
+  online = false;
+  await tasks.get('planforio-notification-action')({ data: routineResponse });
+  assert.equal(db.prepare('SELECT state FROM routine_actions').get().state, 'pending');
+  assert.ok(dismissed.includes('routine-reminder'));
+  online = true;
+  await actions.retryTaskCompletions();
+  assert.deepEqual(updates.at(-1), { path: '/api/routines/' + routineId, method: 'PATCH', body: { date: '2026-12-10', time: '18:00', status: 'skipped' } });
+  assert.equal(db.prepare('SELECT state FROM routine_actions').get().state, 'done');
+  assert.deepEqual(JSON.parse(secure.get('routine-delays-owner')), {});
+  await tasks.get('planforio-notification-action')({ data: routineResponse });
+  assert.equal(updates.filter(item => item.path === '/api/routines/' + routineId).length, 1);
   console.log('Verified background action, offline persistence across restart, account isolation, and duplicate prevention.');
   db.close();
 })().catch(error => { console.error(error); process.exitCode = 1; });

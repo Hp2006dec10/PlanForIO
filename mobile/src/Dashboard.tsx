@@ -16,8 +16,8 @@ import { normalizeCollection, type CollectionResponse, type MobileCollection } f
 import Routines from './Routines';
 import { SelectableRow, useSelection, type SelectionItem } from './Selection';
 import Reschedule, { type ScheduleTarget } from './Reschedule';
-import { completeAction, rescheduleAction, skipAction } from './taskNotificationActions';
-import { clearRoutineDelays, delayRoutine, useReminderNotifications } from './reminderNotifications';
+import { rescheduleAction } from './taskNotificationActions';
+import { clearRoutineDelays, migrateRoutineDelays, useReminderNotifications } from './reminderNotifications';
 
 type Screens = { Workspace: undefined; EntityEditor: undefined; RoutineEditor: undefined };
 const Stack = createNativeStackNavigator<Screens>();
@@ -36,6 +36,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [schedule, setSchedule] = useState<ScheduleTarget | null>(null);
+  const [notificationTarget, setNotificationTarget] = useState<string | null>(null);
   const [routineReload, setRoutineReload] = useState(0);
   const [drawer, setDrawer] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -46,6 +47,15 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   const pending = useRef(false);
   const [collectionMenu, setCollectionMenu] = useState<CollectionSummary | null>(null);
   const active = lists.find(list => list.id === selected) ?? lists[0];
+  useEffect(() => {
+    if (!notificationTarget) return;
+    const list = lists.find(item => item.id === notificationTarget || item.type === notificationTarget)
+      ?? (notificationTarget !== 'routine' && notificationTarget !== 'anniversary' ? lists.find(item => item.type === 'regular') : undefined);
+    if (list) {
+      setSelected(list.id);
+      setNotificationTarget(null);
+    }
+  }, [lists, notificationTarget]);
   const dates = active?.type === 'anniversary';
   const routine = active?.type === 'routine';
   const legacyTasks = active?.tasks;
@@ -59,10 +69,20 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   }, []);
   const onNotificationTaskCompleted = useCallback(() => {
     refreshTasks();
+    setRoutineReload(value => value + 1);
     void load().catch(() => setError('Could not refresh tasks.'));
   }, [refreshTasks, load]);
   const notifications = useReminderNotifications(user.id, onNotificationTaskCompleted);
   const refreshReminders = notifications.refresh;
+  useEffect(() => {
+    let disposed = false;
+    void migrateRoutineDelays(user.id).then(({ moved, failed }) => {
+      if (disposed) return;
+      if (moved) { setRoutineReload(value => value + 1); refreshReminders(); }
+      if (failed) setError('Some previous routine reschedules could not be restored. Please retry when connected.');
+    }).catch(error => { if (!disposed) setError((error as Error).message); });
+    return () => { disposed = true; };
+  }, [user.id, refreshReminders]);
   useEffect(() => {
     if (Platform.OS === 'web') return;
     let disposed = false;
@@ -77,17 +97,18 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
         if (!Array.isArray(values) || values.length !== 5 || values[0] !== user.id || !values.every(value => typeof value === 'string')) return;
         const [, kind, id, , name] = values;
         if (kind !== 'task' && kind !== 'routine' && kind !== 'special') return;
+        const target = kind === 'task' ? response.notification.request.content.data?.listId : kind === 'routine' ? 'routine' : 'anniversary';
         const action = response.actionIdentifier;
         if (action === rescheduleAction) {
           await native.dismissNotificationAsync(response.notification.request.identifier);
-          if (!disposed) setSchedule({ id, name, kind });
+          if (!disposed) {
+            setNotificationTarget(typeof target === 'string' ? target : 'regular');
+            setSchedule({ id, name, kind });
+          }
         }
-        else if (kind === 'routine' && (action === completeAction || action === skipAction)) {
-          const [routineId, date, time] = id.split('/');
-          await api('/api/routines/' + routineId, 'PATCH', { date, time, status: action === skipAction ? 'skipped' : 'completed' });
-          await clearRoutineDelays(user.id, routineId, id);
-          refreshReminders();
-          setRoutineReload(value => value + 1);
+        else if (action === 'expo.modules.notifications.actions.DEFAULT') {
+          await native.dismissNotificationAsync(response.notification.request.identifier);
+          setNotificationTarget(typeof target === 'string' ? target : 'regular');
         }
         await native.clearLastNotificationResponseAsync();
       };
@@ -98,10 +119,15 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
       if (disposed) subscription.remove();
     }).catch(e => setError(e.message));
     return () => { disposed = true; subscription?.remove(); };
-  }, [user.id, refreshReminders]);
+  }, [user.id]);
   async function saveSchedule(at: string) {
     if (!schedule) return;
-    if (schedule.kind === 'routine') { await delayRoutine(user.id, { ...schedule, at }); setRoutineReload(value => value + 1); }
+    if (schedule.kind === 'routine') {
+      const [routineId, date, time] = schedule.id.split('/');
+      await api('/api/routines/' + routineId, 'POST', { date, time, targetAt: at });
+      await clearRoutineDelays(user.id, routineId, schedule.id);
+      setRoutineReload(value => value + 1);
+    }
     else await api('/api/' + (schedule.kind === 'special' ? 'anniversaries' : 'tasks') + '/' + schedule.id, 'PUT', schedule.kind === 'special' ? { reminderAt: at } : { dueDate: at });
     refreshReminders(); refreshTasks(); await load();
   }
@@ -311,7 +337,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
         </View>
         {notifications.supported && <IconButton icon={Bell} label="Notifications" onPress={() => setShowNotifications(true)} />}
       </View>
-      {routine ? <Routines userId={user.id} revision={routineReload} onEditRoutine={openRoutineEditor} /> : dates ? (
+      {routine ? <Routines userId={user.id} revision={routineReload} onEditRoutine={openRoutineEditor} onChanged={refreshReminders} /> : dates ? (
         <ScrollView style={s.flex} refreshControl={refreshControl} contentContainerStyle={contentStyle}>
           {collectionHeader}
           {visibleDates.length ? <Panel>{visibleDates.map((date, i) => <SelectableRow key={date.id} item={entryItem(date)} selection={entries} onEdit={() => openEditor({ kind: 'anniversary', item: date })}><View style={[s.row, { alignItems: 'flex-start', padding: 12, gap: 12, borderTopWidth: i ? 1 : 0, borderColor: colors.border }]}>

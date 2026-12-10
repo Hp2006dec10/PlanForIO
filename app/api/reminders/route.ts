@@ -16,7 +16,7 @@ export async function GET() {
       prisma.task.findMany({
         where: { userId, status: { not: 'completed' }, dueDate: { gt: earliest } },
         orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
-        select: { id: true, name: true, dueDate: true },
+        select: { id: true, name: true, dueDate: true, listId: true },
         take,
       }),
       prisma.anniversary.findMany({
@@ -28,7 +28,7 @@ export async function GET() {
       getRoutineReminders(userId, earliest, take),
     ]);
     const reminders: Reminder[] = [
-      ...tasks.flatMap(({ id, name, dueDate }) => dueDate ? [{ id, name, kind: 'task' as const, at: dueDate.toISOString() }] : []),
+      ...tasks.flatMap(({ id, name, dueDate, listId }) => dueDate ? [{ id, name, kind: 'task' as const, at: dueDate.toISOString(), listId }] : []),
       ...specialDates.flatMap(({ id, name, reminderAt }) => reminderAt ? [{ id, name, kind: 'special' as const, at: reminderAt.toISOString() }] : []),
       ...routines,
     ];

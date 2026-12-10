@@ -115,6 +115,14 @@ npx prisma db push
 
 This creates the current task, routine, special-date, and reminder schema. It is a one-time database setup step, not a command to run every time you open the app. Do not use a production database for this first-time development setup.
 
+To apply a SQL upgrade to an existing database, run this from the repository root:
+
+```powershell
+npx prisma db execute --file ".\prisma\upgrade-routine-occurrence-overrides.sql"
+```
+
+Replace the quoted path to run any other SQL file. The command connects using `DIRECT_URL` if set, otherwise `DATABASE_URL` from `.env`; confirm it points to the database you intend to update. For a Supabase transaction-pooler URL on port 6543, the Prisma CLI automatically uses the same pooler's session port 5432 for SQL and schema commands. The running app continues to use `DATABASE_URL` as configured.
+
 ### 4. Terminal 1: start the backend every development session
 
 ```powershell

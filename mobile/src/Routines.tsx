@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Animated, AppState, Platform, Pressable, ScrollView, View } from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Plus, SlidersHorizontal, Undo2 } from 'lucide-react-native';
-import { formatRoutineDate, formatRoutineTime, occurrenceKey, type RoutineOccurrence, type RoutineSummary, type RoutineView } from '../../lib/routineSchedule';
+import { formatRoutineDate, formatRoutineTime, occurrenceDate, occurrenceKey, occurrenceTime, routineTime24, type RoutineOccurrence, type RoutineSummary, type RoutineView } from '../../lib/routineSchedule';
 import { api } from './api';
 import { Button, Empty, ErrorMessage, Field, Panel, Select, Sheet, Skeleton, Txt, options, s, useTheme } from './ui';
-import { clearRoutineDelays, readRoutineDelays } from './reminderNotifications';
+import { clearRoutineDelays } from './reminderNotifications';
+import DateField from './DateField';
 import RoutineCalendar from './RoutineCalendar';
 import { SelectableRow, useSelection } from './Selection';
 
 interface RoutineData { routines: RoutineSummary[]; occurrences: RoutineOccurrence[]; nextCursor: string | null }
-const initialFilters = { search: '', status: 'all' };
+const initialFilters = { search: '', status: 'all', sort: 'time', group: 'none' };
 const tabs = ['today', 'upcoming', 'history', 'schedules'] as const;
-export default function Routines({ userId, revision, onEditRoutine }: { userId: string; revision: number; onEditRoutine: (routine: RoutineSummary | null) => void }) {
+export default function Routines({ userId, revision, onEditRoutine, onChanged }: { userId: string; revision: number; onEditRoutine: (routine: RoutineSummary | null) => void; onChanged: () => void }) {
   const { colors } = useTheme();
   const [view, setView] = useState<RoutineView>('today');
   const [width, setWidth] = useState(0);
@@ -37,7 +39,7 @@ export default function Routines({ userId, revision, onEditRoutine }: { userId: 
         listener: (event: { nativeEvent: { contentOffset: { x: number } } }) => setView(tabs[Math.max(0, Math.min(3, Math.round(event.nativeEvent.contentOffset.x / width)))]) })}
       onMomentumScrollEnd={({ nativeEvent }) => setView(tabs[Math.max(0, Math.min(3, Math.round(nativeEvent.contentOffset.x / width)))])}
       style={s.flex} contentContainerStyle={{ alignItems: 'stretch' }}>
-      {tabs.map(id => <View key={id} testID={`routine-page-${id}`} style={{ width }} accessibilityElementsHidden={view !== id} importantForAccessibility={view === id ? 'auto' : 'no-hide-descendants'} aria-hidden={view !== id}><RoutinePage userId={userId} revision={revision} view={id} active={view === id} onEditRoutine={onEditRoutine} /></View>)}
+      {tabs.map(id => <View key={id} testID={`routine-page-${id}`} style={{ width }} accessibilityElementsHidden={view !== id} importantForAccessibility={view === id ? 'auto' : 'no-hide-descendants'} aria-hidden={view !== id}><RoutinePage userId={userId} revision={revision} view={id} active={view === id} onEditRoutine={onEditRoutine} onChanged={onChanged} /></View>)}
     </Animated.ScrollView>}
     {guide && <Sheet title="How routines work" onClose={() => setGuide(false)} footer={<Button primary onPress={() => setGuide(false)}>Got it</Button>}>
       <Txt muted>Choose when a routine repeats and ends. Use All day for one occurrence without a set time, or add specific times.</Txt>
@@ -47,9 +49,14 @@ export default function Routines({ userId, revision, onEditRoutine }: { userId: 
   </View>;
 }
 
-function RoutinePage({ userId, revision, view, active, onEditRoutine }: { userId: string; revision: number; view: RoutineView; active: boolean; onEditRoutine: (routine: RoutineSummary | null) => void }) {
+function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged }: { userId: string; revision: number; view: RoutineView; active: boolean; onEditRoutine: (routine: RoutineSummary | null) => void; onChanged: () => void }) {
   const { colors } = useTheme();
-  const [delays, setDelays] = useState<Record<string, { at: string }>>({});
+  const [iteration, setIteration] = useState<{ row: RoutineOccurrence; routine: RoutineSummary } | null>(null);
+  const [targetDate, setTargetDate] = useState('');
+  const [targetTime, setTargetTime] = useState('09:00');
+  const [editingTime, setEditingTime] = useState(false);
+  const [iterationError, setIterationError] = useState('');
+  const [savingIteration, setSavingIteration] = useState(false);
   const [pages, setPages] = useState<string[]>([]);
   const [data, setData] = useState<RoutineData | null>(null);
   const [error, setError] = useState('');
@@ -59,6 +66,7 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine }: { userId
   const [calendar, setCalendar] = useState<RoutineSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [collapsedDates, setCollapsedDates] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const actionPending = useRef(false);
   const selection = useSelection(async ids => {
     for (const id of ids) await clearRoutineDelays(userId, id);
@@ -76,14 +84,14 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine }: { userId
       try {
         const next = await api<RoutineData>(`/api/routines?view=${view}${view === 'upcoming' || view === 'history' ? '&days=3' : ''}${cursor ? '&cursor=' + cursor : ''}`, 'GET', undefined, controller.signal);
         if (view === 'upcoming' || view === 'history') {
-          const dates = [...new Set(next.occurrences.map(row => row.date))].sort();
+          const zones = new Map(next.routines.map(routine => [routine.id, routine.rule.timeZone]));
+          const dates = [...new Set(next.occurrences.map(row => occurrenceDate(row, zones.get(row.routineId)!)))].sort();
           if (view === 'history') dates.reverse();
           const visible = new Set(dates.slice(0, 3));
-          next.occurrences = next.occurrences.filter(row => visible.has(row.date));
+          next.occurrences = next.occurrences.filter(row => visible.has(occurrenceDate(row, zones.get(row.routineId)!)));
           next.nextCursor = dates[3] ?? next.nextCursor;
         }
-        const delayed = await readRoutineDelays(userId);
-        if (!controller.signal.aborted) { setDelays(delayed); setData(next); setError(''); }
+        if (!controller.signal.aborted) { setData(next); setError(''); }
       } catch (e) { if (!controller.signal.aborted) setError((e as Error).message); }
       finally { fetching = false; }
     }
@@ -104,27 +112,99 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine }: { userId
     catch (e) { setError((e as Error).message); }
     finally { actionPending.current = false; setBusy(false); }
   }
+  function openIteration(row: RoutineOccurrence, routine: RoutineSummary) {
+    setTargetDate(occurrenceDate(row, routine.rule.timeZone));
+    setTargetTime(row.rescheduledAt ? routineTime24(row.rescheduledAt, routine.rule.timeZone) : row.time || '09:00');
+    setIterationError('');
+    setIteration({ row, routine });
+  }
+  async function saveIteration() {
+    if (!iteration || savingIteration) return;
+    setSavingIteration(true); setIterationError('');
+    try {
+      const { row } = iteration;
+      await api('/api/routines/' + row.routineId, 'POST', { date: row.date, time: row.time, targetDate, targetTime });
+      await clearRoutineDelays(userId, row.routineId, occurrenceKey(row));
+      setIteration(null); setReload(value => value + 1); onChanged();
+    } catch (error) { setIterationError((error as Error).message); }
+    finally { setSavingIteration(false); }
+  }
+  const timeDate = new Date();
+  timeDate.setHours(Number(targetTime.slice(0, 2)), Number(targetTime.slice(3, 5)), 0, 0);
   const matches = (routine: RoutineSummary) => routine.name.toLowerCase().includes(filters.search.trim().toLowerCase());
   const summaries = data?.routines.filter(matches) ?? [];
   const byId = new Map(data?.routines.map(routine => [routine.id, routine]));
+  const displayDate = (row: RoutineOccurrence) => {
+    const routine = byId.get(row.routineId);
+    return routine ? occurrenceDate(row, routine.rule.timeZone) : row.date;
+  };
   const rows = data?.occurrences.filter(row => {
     const routine = byId.get(row.routineId);
     return routine && matches(routine) && (filters.status === 'all' || row.status === filters.status);
   }) ?? [];
-  const groups = [...new Set(rows.map(row => row.date))];
+  const displayTime = (row: RoutineOccurrence) => {
+    const routine = byId.get(row.routineId);
+    return row.rescheduledAt && routine ? new Intl.DateTimeFormat('en-GB', { timeZone: routine.rule.timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(row.rescheduledAt)) : row.time;
+  };
+  const sortedRows = [...rows].sort((a, b) => {
+    const left = byId.get(a.routineId)!;
+    const right = byId.get(b.routineId)!;
+    const order = filters.sort === 'name' ? left.name.localeCompare(right.name)
+      : filters.sort === 'status' ? a.status.localeCompare(b.status) : displayTime(a).localeCompare(displayTime(b));
+    return order || left.name.localeCompare(right.name) || displayTime(a).localeCompare(displayTime(b));
+  });
+  const groups = [...new Set(rows.map(displayDate))].sort((a, b) => view === 'history' ? b.localeCompare(a) : a.localeCompare(b));
   const collapsible = view === 'upcoming' || view === 'history';
-  return <View style={s.flex}><ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
-    <View style={{ alignSelf: 'flex-start' }}><Button icon={SlidersHorizontal} onPress={() => setDraft(filters)}>Search & filters</Button></View>
-    <ErrorMessage message={error} retry={() => setReload(v => v + 1)} />
-    {!data && !error && <Skeleton />}
-    {data && (view === 'schedules' ? summaries.length === 0 : rows.length === 0) && <Empty title={!data.routines.length ? 'No routines yet' : view === 'today' ? 'No routines scheduled today' : view === 'history' ? 'No routine history yet' : 'No matching routines on this page'} description={!data.routines.length ? 'Add a routine to see each scheduled occurrence here.' : 'Open Schedules to view and edit your repeat rules.'} />}
-    {view === 'schedules' && summaries.length > 0 && <Panel>{summaries.map((routine, i) => <SelectableRow key={routine.id} item={selectionItem(routine)} selection={selection} onEdit={() => onEditRoutine(routine)}
+  const sortedSummaries = [...summaries].sort((a, b) => filters.sort === 'name' ? a.name.localeCompare(b.name)
+    : (a.nextDate ?? '9999').localeCompare(b.nextDate ?? '9999') || a.name.localeCompare(b.name));
+  function renderOccurrence(row: RoutineOccurrence, i: number) {
+    const routine = byId.get(row.routineId);
+    // The pending guard is accessed only inside the press handler.
+    // eslint-disable-next-line react-hooks/refs
+    const undo = row.recorded && <Button disabled={busy || !row.canUndo} onPress={() => void changeStatus(row, 'pending')}>Undo</Button>;
+    if (!routine) return null;
+    return <View key={occurrenceKey(row)} style={{ borderTopWidth: i ? 1 : 0, borderColor: colors.border }}><SelectableRow item={selectionItem(routine)} selection={selection} onEdit={() => openIteration(row, routine)} accessibilityHint="Tap to view this iteration. Long press to select."
+      trailingAction={row.recorded ? undo : view === 'today' ? <Button disabled={busy} onPress={() => void changeStatus(row, 'skipped')}>Skip</Button> : undefined}
+      ><View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, paddingVertical: 12 }}>
+        {view === 'today' && !selection.items.length && <Pressable accessibilityRole="checkbox" accessibilityLabel={`Mark ${routine.name} ${row.status === 'completed' ? 'incomplete' : 'complete'}`} accessibilityState={{ checked: row.status === 'completed', disabled: busy || row.recorded && !row.canUndo }} disabled={busy || row.recorded && !row.canUndo}
+          onPress={event => { event.stopPropagation(); void changeStatus(row, row.status === 'completed' ? 'pending' : 'completed'); }} style={s.iconButton}>
+          <View style={{ width: 18, height: 18, borderWidth: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center', borderColor: row.status === 'completed' ? colors.accent : colors.secondary, backgroundColor: row.status === 'completed' ? colors.accent : 'transparent' }}>
+            {row.status === 'completed' && <Check size={14} color={colors.background} />}
+          </View></Pressable>}
+        <View style={[s.flex, { paddingTop: 6, gap: 4 }]}>
+          <Txt medium style={row.status === 'completed' ? { color: colors.secondary, textDecorationLine: 'line-through' } : undefined}>{routine.name}</Txt>
+          <Txt mono size={12} muted>{occurrenceTime(row, routine.rule.timeZone)}{row.rescheduledAt ? ' · Rescheduled' : ''}{row.status !== 'pending' ? ' · ' + row.status : ''}</Txt>
+        </View>
+      </View></SelectableRow></View>;
+  }
+  function renderSchedule(routine: RoutineSummary, i: number) {
+    return <SelectableRow key={routine.id} item={selectionItem(routine)} selection={selection} onEdit={() => onEditRoutine(routine)}
       actions={<View style={s.row}><Button icon={CalendarDays} onPress={() => setCalendar(routine)}>Calendar</Button></View>}><View style={{ padding: 12, gap: 8, borderTopWidth: i ? 1 : 0, borderColor: colors.border }}>
       <Txt bold>{routine.name}</Txt>
       <Txt mono size={12} muted>{routine.nextDate ? 'Next scheduled · ' + formatRoutineDate(routine.nextDate) : 'Schedule ended'}</Txt>
       <Txt size={12} muted>{routine.rule.timeZone} · Every {routine.rule.interval} {routine.rule.frequency === 'daily' ? 'day(s)' : routine.rule.frequency === 'weekly' ? 'week(s)' : 'month(s)'}</Txt>
       {routine.rule.totalOccurrences !== null && <Txt mono size={12} muted>{routine.completedCount} / {routine.rule.totalOccurrences} completed</Txt>}
-    </View></SelectableRow>)}</Panel>}
+    </View></SelectableRow>;
+  }
+  return <View style={s.flex}><ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+    <View style={{ alignSelf: 'flex-start' }}><Button icon={SlidersHorizontal} onPress={() => setDraft(filters)}>Search & filters</Button></View>
+    <ErrorMessage message={error} retry={() => setReload(v => v + 1)} />
+    {!data && !error && <Skeleton />}
+    {data && (view === 'schedules' ? summaries.length === 0 : rows.length === 0) && <Empty title={!data.routines.length ? 'No routines yet' : view === 'today' ? 'No routines scheduled today' : view === 'history' ? 'No routine history yet' : 'No matching routines on this page'} description={!data.routines.length ? 'Add a routine to see each scheduled occurrence here.' : 'Open Schedules to view and edit your repeat rules.'} />}
+    {view === 'schedules' && sortedSummaries.length > 0 && (filters.group === 'none'
+      ? <Panel>{sortedSummaries.map(renderSchedule)}</Panel>
+      : [...new Set(sortedSummaries.map(routine => routine.rule.frequency))].map(group => {
+        const key = `schedule/${group}`;
+        return <View key={key} style={{ gap: 6 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`${group} routines`} accessibilityState={{ expanded: !collapsedGroups[key] }} aria-expanded={!collapsedGroups[key]}
+            onPress={() => setCollapsedGroups(previous => ({ ...previous, [key]: !previous[key] }))}
+            style={({ pressed }) => [s.row, { minHeight: 36, gap: 6, opacity: pressed ? 0.7 : 1 }]}>
+            <ChevronDown size={14} color={colors.secondary} style={{ transform: [{ rotate: collapsedGroups[key] ? '-90deg' : '0deg' }] }} />
+            <Txt muted size={12}>{group.replace(/^./, c => c.toUpperCase())}</Txt>
+          </Pressable>
+          {!collapsedGroups[key] && <Panel>{sortedSummaries.filter(routine => routine.rule.frequency === group).map(renderSchedule)}</Panel>}
+        </View>;
+      }))}
     {view !== 'schedules' && groups.map(date => <View key={date} style={{ gap: 6 }}>
       {collapsible ? <Pressable accessibilityRole="button" accessibilityLabel={`Activities for ${formatRoutineDate(date)}`} accessibilityState={{ expanded: !collapsedDates[date] }} aria-expanded={!collapsedDates[date]}
         onPress={() => setCollapsedDates(previous => ({ ...previous, [date]: !previous[date] }))}
@@ -132,26 +212,22 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine }: { userId
         <ChevronDown size={14} color={colors.secondary} style={{ transform: [{ rotate: collapsedDates[date] ? '-90deg' : '0deg' }] }} />
         <Txt mono muted size={12}>{formatRoutineDate(date)}</Txt>
       </Pressable> : <Txt mono muted size={12}>{formatRoutineDate(date)}</Txt>}
-      {!(collapsible && collapsedDates[date]) && <Panel>{rows.filter(row => row.date === date).map((row, i) => {
-        const routine = byId.get(row.routineId);
-        // The pending guard is accessed only inside the press handler.
-        // eslint-disable-next-line react-hooks/refs
-        const undo = row.recorded && <Button disabled={busy || !row.canUndo} onPress={() => void changeStatus(row, 'pending')}>Undo</Button>;
-        if (!routine) return null;
-        return <View key={occurrenceKey(row)} style={{ borderTopWidth: i ? 1 : 0, borderColor: colors.border }}><SelectableRow item={selectionItem(routine)} selection={selection} onEdit={() => onEditRoutine(routine)}
-          trailingAction={row.recorded ? undo : view === 'today' ? <Button disabled={busy} onPress={() => void changeStatus(row, 'skipped')}>Skip</Button> : undefined}
-          ><View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, paddingVertical: 12 }}>
-            {view === 'today' && !selection.items.length && <Pressable accessibilityRole="checkbox" accessibilityLabel={`Mark ${routine.name} ${row.status === 'completed' ? 'incomplete' : 'complete'}`} accessibilityState={{ checked: row.status === 'completed', disabled: busy || row.recorded && !row.canUndo }} disabled={busy || row.recorded && !row.canUndo}
-              onPress={event => { event.stopPropagation(); void changeStatus(row, row.status === 'completed' ? 'pending' : 'completed'); }} style={s.iconButton}>
-              <View style={{ width: 18, height: 18, borderWidth: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center', borderColor: row.status === 'completed' ? colors.accent : colors.secondary, backgroundColor: row.status === 'completed' ? colors.accent : 'transparent' }}>
-                {row.status === 'completed' && <Check size={14} color={colors.background} />}
-              </View></Pressable>}
-            <View style={[s.flex, { paddingTop: 6, gap: 4 }]}>
-              <Txt medium style={row.status === 'completed' ? { color: colors.secondary, textDecorationLine: 'line-through' } : undefined}>{routine.name}</Txt>
-              <Txt mono size={12} muted>{delays[occurrenceKey(row)] ? new Date(delays[occurrenceKey(row)].at).toLocaleString() + ' · Rescheduled' : formatRoutineTime(row.time)}{row.status !== 'pending' ? ' · ' + row.status : ''}</Txt>
-            </View>
-        </View></SelectableRow></View>;
-      })}</Panel>}
+      {!(collapsible && collapsedDates[date]) && (filters.group === 'none'
+        ? <Panel>{sortedRows.filter(row => displayDate(row) === date).map(renderOccurrence)}</Panel>
+        : [...new Set(sortedRows.filter(row => displayDate(row) === date).map(row => filters.group === 'routine' ? row.routineId : row.status))].map(group => {
+          const key = `${date}/${filters.group}/${group}`;
+          const label = filters.group === 'routine' ? byId.get(group)?.name ?? group : group.replace(/^./, c => c.toUpperCase());
+          return <View key={key} style={{ paddingLeft: 12, gap: 6 }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Activities for ${label} on ${formatRoutineDate(date)}`}
+              accessibilityState={{ expanded: !collapsedGroups[key] }} aria-expanded={!collapsedGroups[key]}
+              onPress={() => setCollapsedGroups(previous => ({ ...previous, [key]: !previous[key] }))}
+              style={({ pressed }) => [s.row, { minHeight: 36, gap: 6, opacity: pressed ? 0.7 : 1 }]}>
+              <ChevronDown size={14} color={colors.secondary} style={{ transform: [{ rotate: collapsedGroups[key] ? '-90deg' : '0deg' }] }} />
+              <Txt muted size={12}>{label}</Txt>
+            </Pressable>
+            {!collapsedGroups[key] && <Panel>{sortedRows.filter(row => displayDate(row) === date && (filters.group === 'routine' ? row.routineId : row.status) === group).map(renderOccurrence)}</Panel>}
+          </View>;
+        }))}
     </View>)}
     {(pages.length > 0 || data?.nextCursor) && <View style={s.between}>
       <Button icon={ChevronLeft} disabled={!pages.length} onPress={() => { selection.clear(); setPages(v => v.slice(0, -1)); }}>Previous page</Button>
@@ -163,6 +239,32 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine }: { userId
     {draft && <Sheet title="Search & filters" onClose={() => setDraft(null)} footer={<><Button onPress={() => setDraft(null)}>Cancel</Button><Button primary onPress={() => { setFilters(draft); setDraft(null); }}>Apply</Button></>}>
       <Field label="Search routines" value={draft.search} onChangeText={search => setDraft({ ...draft, search })} />
       {view !== 'schedules' && <Select label="Occurrence status" value={draft.status} onChange={status => setDraft({ ...draft, status })} options={[{ value: 'all', label: 'All statuses' }, ...options('pending', 'completed', 'missed', 'overdue', 'postponed')]} />}
+      <Select label="Sort by" value={draft.sort} onChange={sort => setDraft({ ...draft, sort })}
+        options={view === 'schedules' ? [{ value: 'time', label: 'Next scheduled' }, { value: 'name', label: 'Name' }]
+          : [{ value: 'time', label: 'Time' }, { value: 'name', label: 'Routine' }, { value: 'status', label: 'Status' }]} />
+      <Select label="Group by" value={draft.group} onChange={group => setDraft({ ...draft, group })}
+        options={view === 'schedules' ? [{ value: 'none', label: 'None' }, { value: 'frequency', label: 'Frequency' }]
+          : [{ value: 'none', label: 'None' }, { value: 'routine', label: 'Routine' }, { value: 'status', label: 'Status' }]} />
+    </Sheet>}
+    {iteration && <Sheet title="Routine iteration" onClose={() => { if (!savingIteration) setIteration(null); }}
+      footer={<><Button disabled={savingIteration} onPress={() => { const routine = iteration.routine; setIteration(null); onEditRoutine(routine); }}>Edit routine</Button>
+        <Button primary disabled={savingIteration} onPress={() => void saveIteration()}>{savingIteration ? 'Saving…' : 'Save date and time'}</Button></>}>
+      <Txt bold>{iteration.routine.name}</Txt>
+      {iteration.routine.notes && <Txt muted>{iteration.routine.notes}</Txt>}
+      <Txt muted>Status: {iteration.row.status}</Txt>
+      <Txt mono size={12} muted>Scheduled: {formatRoutineDate(iteration.row.date)} · {formatRoutineTime(iteration.row.time)}</Txt>
+      {iteration.row.rescheduledAt && <Txt mono size={12} muted>Now: {formatRoutineDate(occurrenceDate(iteration.row, iteration.routine.rule.timeZone))} · {occurrenceTime(iteration.row, iteration.routine.rule.timeZone)}</Txt>}
+      <DateField label="Iteration date" dateOnly value={targetDate} onChange={setTargetDate} />
+      <View style={{ gap: 6 }}><Txt medium>Time</Txt>
+        {Platform.OS === 'web' ? <input aria-label="Iteration time" type="time" value={targetTime} onChange={event => setTargetTime(event.target.value)}
+          style={{ color: colors.foreground, background: colors.background, border: `1px solid ${colors.border}`, borderRadius: 4, padding: 10, minHeight: 40, font: 'inherit' }} />
+          : <Button onPress={() => setEditingTime(true)}>{timeDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</Button>}
+        {editingTime && Platform.OS !== 'web' && <DateTimePicker mode="time" value={timeDate} display={Platform.OS === 'ios' ? 'spinner' : 'clock'}
+          onValueChange={(_, date) => { if (date) setTargetTime(`${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`); if (Platform.OS !== 'ios') setEditingTime(false); }} onDismiss={() => setEditingTime(false)} />}
+        {editingTime && Platform.OS === 'ios' && <Button onPress={() => setEditingTime(false)}>Done choosing time</Button>}
+      </View>
+      <Txt size={12} muted>Time zone: {iteration.routine.rule.timeZone}. A missed iteration moved into the future becomes pending; a completed one stays completed.</Txt>
+      <ErrorMessage message={iterationError} />
     </Sheet>}
     {selection.dialog}
   </View>;

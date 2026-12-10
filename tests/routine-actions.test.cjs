@@ -7,7 +7,7 @@ const ts = require('typescript');
 require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, filename);
-const { firstRoutineDate, lastRoutineDate, routineRuleSchema, routineToday, shiftDate } = require('../lib/routineSchedule.ts');
+const { firstRoutineDate, lastRoutineDate, occurrenceDate, routineRuleSchema, routineToday, shiftDate } = require('../lib/routineSchedule.ts');
 const today = routineToday('UTC');
 let saved;
 const db = {
@@ -30,6 +30,12 @@ const db = {
     },
     deleteMany: async ({ where }) => { saved.outcomes = saved.outcomes.filter(row => row.date !== where.date || row.time !== where.time); },
   },
+  routineOccurrenceOverride: {
+    upsert: async ({ create, update }) => {
+      const existing = saved.overrides.find(row => row.date === create.date && row.time === create.time);
+      if (existing) Object.assign(existing, update); else saved.overrides.push(create);
+    },
+  },
 };
 const load = Module._load;
 Module._load = function(request, parent, isMain) {
@@ -39,14 +45,14 @@ Module._load = function(request, parent, isMain) {
   }
   return load.call(this, request, parent, isMain);
 };
-const { recordRoutineOutcome, getRoutineView, editRoutine, getRoutineCalendar, deleteRoutine, getRoutineReminders } = require('../lib/routines.ts');
+const { recordRoutineOutcome, rescheduleRoutineOccurrence, getRoutineView, editRoutine, getRoutineCalendar, deleteRoutine, getRoutineReminders } = require('../lib/routines.ts');
 Module._load = load;
 
 function setup(overrides = {}) {
   const rule = routineRuleSchema.parse({ startDate: shiftDate(today, -3), endDate: lastRoutineDate, timeZone: 'UTC',
     frequency: 'daily', interval: 1, slots: [{ day: 0, times: [''] }], ...overrides });
   saved = { id: 'test', name: 'Test routine', notes: null, version: 1, timeZone: 'UTC',
-    schedules: [{ ...rule, effectiveFrom: firstRoutineDate }], outcomes: [] };
+    schedules: [{ ...rule, effectiveFrom: firstRoutineDate }], outcomes: [], overrides: [] };
   return rule;
 }
 const action = (date, status) => ({ date, status, time: '' });
@@ -73,6 +79,68 @@ test('flexible routines only remind for their next actual occurrence', async () 
   saved.outcomes = [{ date: today, time: '18:00', status: 'skipped', completedOn: today }];
   assert.deepEqual((await getRoutineReminders('owner', new Date(tomorrow + 'T12:00:00Z'), 5)).map(({ at }) => at),
     [tomorrow + 'T18:00:00.000Z']);
+});
+
+test('one iteration can move repeatedly without changing its status or repeat rule', async () => {
+  setup({ slots: [{ day: 0, times: ['18:00'] }] });
+  const original = { date: today, time: '18:00' };
+  const tomorrow = shiftDate(today, 1);
+  await assert.rejects(rescheduleRoutineOccurrence('stranger', 'test', { ...original, targetAt: tomorrow + 'T09:00:00Z' }), /not found/);
+  await rescheduleRoutineOccurrence('owner', 'test', { ...original, targetAt: tomorrow + 'T09:00:00Z' });
+  assert.equal((await getRoutineView('owner', 'today')).occurrences.some(row => row.date === today && row.time === '18:00'), false);
+  let moved = (await getRoutineView('owner', 'upcoming', undefined, 3)).occurrences.find(row => row.date === today && row.time === '18:00');
+  assert.equal(moved.rescheduledAt, tomorrow + 'T09:00:00.000Z');
+  await rescheduleRoutineOccurrence('owner', 'test', { ...original, targetAt: shiftDate(today, 2) + 'T10:00:00Z' });
+  assert.equal(saved.overrides.length, 1);
+  moved = (await getRoutineView('owner', 'upcoming', undefined, 3)).occurrences.find(row => row.date === today && row.time === '18:00');
+  assert.equal(moved.rescheduledAt, shiftDate(today, 2) + 'T10:00:00.000Z');
+  await rescheduleRoutineOccurrence('owner', 'test', { ...original, targetAt: today + 'T18:00:00Z' });
+  await recordRoutineOutcome('owner', 'test', { ...original, status: 'completed' });
+  await rescheduleRoutineOccurrence('owner', 'test', { ...original, targetAt: shiftDate(today, 2) + 'T10:00:00Z' });
+  moved = (await getRoutineView('owner', 'upcoming', undefined, 3)).occurrences.find(row => row.date === today && row.time === '18:00');
+  assert.equal(moved.status, 'completed');
+  assert.equal((await getRoutineReminders('owner', new Date(today + 'T12:00:00Z'), 3)).some(row => row.id === 'test/' + today + '/18:00'), false);
+  assert.equal(saved.schedules.length, 1);
+});
+
+test('missed historical iterations can be moved more than once', async () => {
+  setup({ slots: [{ day: 0, times: ['18:00'] }] });
+  const original = { date: shiftDate(today, -2), time: '18:00' };
+  await rescheduleRoutineOccurrence('owner', 'test', { ...original, targetAt: shiftDate(today, -1) + 'T10:00:00Z' });
+  await rescheduleRoutineOccurrence('owner', 'test', { ...original, targetAt: today + 'T10:00:00Z' });
+  const moved = (await getRoutineView('owner', 'today')).occurrences.find(row => row.date === original.date && row.time === original.time);
+  assert.equal(moved.status, 'pending');
+  assert.equal(moved.rescheduledAt, today + 'T10:00:00.000Z');
+});
+
+test('a recorded missed iteration becomes pending when moved forward', async () => {
+  setup({ slots: [{ day: 0, times: ['18:00'] }] });
+  const original = { date: shiftDate(today, -1), time: '18:00' };
+  saved.outcomes.push({ ...original, status: 'skipped', completedOn: original.date });
+  await rescheduleRoutineOccurrence('owner', 'test', { ...original, targetAt: shiftDate(today, 1) + 'T10:00:00Z' });
+  assert.equal(saved.outcomes.length, 0);
+  const moved = (await getRoutineView('owner', 'upcoming')).occurrences.find(row => row.date === original.date && row.time === original.time);
+  assert.equal(moved.status, 'pending');
+});
+
+test('iteration date and time are interpreted in the routine time zone', async () => {
+  setup({ slots: [{ day: 0, times: ['18:00'] }] });
+  saved.timeZone = 'Asia/Kolkata';
+  const date = shiftDate(today, 1);
+  await rescheduleRoutineOccurrence('owner', 'test', { date, time: '18:00', targetDate: date, targetTime: '18:30' });
+  assert.equal(saved.overrides[0].targetAt.toISOString(), date + 'T13:00:00.000Z');
+});
+
+test('upcoming pagination continues past iterations moved out of its first page', async () => {
+  setup({ slots: [{ day: 0, times: ['18:00'] }] });
+  for (let day = 1; day <= 4; day++) {
+    await rescheduleRoutineOccurrence('owner', 'test', { date: shiftDate(today, day), time: '18:00',
+      targetDate: shiftDate(today, day + 100), targetTime: '09:00' });
+  }
+  const page = await getRoutineView('owner', 'upcoming', undefined, 3);
+  assert.deepEqual([...new Set(page.occurrences.map(row => occurrenceDate(row, 'UTC')))],
+    [5, 6, 7].map(day => shiftDate(today, day)));
+  assert.equal(page.nextCursor, shiftDate(today, 8));
 });
 
 test('routine deletion checks ownership before removing the routine', async () => {

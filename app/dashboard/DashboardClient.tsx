@@ -526,7 +526,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                 />
               </>
             ) : isRoutineActive ? (
-              <RoutineCollection />
+              <RoutineCollection userId={user.id} />
             ) : (
               <div className="grid gap-3 lg:gap-5">
                 <div className="flex items-center justify-between gap-3 md:items-start">

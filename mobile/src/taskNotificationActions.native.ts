@@ -2,7 +2,7 @@ import * as TaskManager from 'expo-task-manager';
 import * as BackgroundTask from 'expo-background-task';
 import * as Notifications from 'expo-notifications';
 import * as SQLite from 'expo-sqlite';
-import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
 import { z } from 'zod';
 import { api, ApiError, restoreSession } from './api';
 
@@ -30,15 +30,21 @@ function db() {
     database.execSync(`CREATE TABLE IF NOT EXISTS completions (
       response_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, task_id TEXT NOT NULL,
       notification_id TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending'
+    ); CREATE TABLE IF NOT EXISTS routine_actions (
+      response_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, routine_id TEXT NOT NULL,
+      date TEXT NOT NULL, time TEXT NOT NULL, status TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'pending'
     )`);
   }
   return database;
 }
 
 type Completion = { response_id: string; user_id: string; task_id: string; notification_id: string };
+type RoutineAction = { response_id: string; user_id: string; routine_id: string; date: string; time: string; status: string };
 
 async function flush() {
-  if (!db().getFirstSync('SELECT 1 FROM completions WHERE state = ?', 'pending')) return false;
+  if (!db().getFirstSync('SELECT 1 FROM completions WHERE state = ?', 'pending')
+    && !db().getFirstSync('SELECT 1 FROM routine_actions WHERE state = ?', 'pending')) return false;
   if (!await restoreSession()) return false;
   const user = await api<{ user: { id: string } }>('/api/auth/me');
   const pending = db().getAllSync<Completion>(
@@ -64,7 +70,23 @@ async function flush() {
       }
     }
   }
-  return pending.length > 0;
+  const routineActions = db().getAllSync<RoutineAction>(
+    'SELECT * FROM routine_actions WHERE state = ? AND user_id = ?', 'pending', user.user.id,
+  );
+  for (const item of routineActions) {
+    try {
+      await api('/api/routines/' + item.routine_id, 'PATCH', { date: item.date, time: item.time, status: item.status });
+    } catch (error) {
+      if (!(error instanceof ApiError) || ![403, 404].includes(error.status)) throw error;
+    }
+    const key = 'routine-delays-' + item.user_id;
+    const saved = JSON.parse(await SecureStore.getItemAsync(key) ?? '{}');
+    delete saved[[item.routine_id, item.date, item.time].join('/')];
+    await SecureStore.setItemAsync(key, JSON.stringify(saved));
+    db().runSync('UPDATE routine_actions SET state = ? WHERE response_id = ?', 'done', item.response_id);
+    completedListeners.forEach(listener => listener());
+  }
+  return pending.length > 0 || routineActions.length > 0;
 }
 
 export function retryTaskCompletions(): Promise<boolean> {
@@ -73,15 +95,30 @@ export function retryTaskCompletions(): Promise<boolean> {
 }
 
 async function handle(response: Notifications.NotificationResponse) {
-  if (response.actionIdentifier !== completeAction) return;
   const { request } = response.notification;
   const key = request.content.data?.planforioReminder;
   if (typeof key !== 'string') return;
+  if (response.actionIdentifier === completeAction || response.actionIdentifier === skipAction) {
+    let values: unknown;
+    try { values = JSON.parse(key); } catch { return; }
+    if (Array.isArray(values) && values.length === 5 && values[1] === 'routine' && values.every(value => typeof value === 'string')) {
+      const [routineId, date, time] = values[2].split('/');
+      if (!routineId || !/^\d{4}-\d{2}-\d{2}$/.test(date) || time === undefined) return;
+      db().runSync('INSERT OR IGNORE INTO routine_actions (response_id, user_id, routine_id, date, time, status) VALUES (?, ?, ?, ?, ?, ?)',
+        request.identifier, values[0], routineId, date, time, response.actionIdentifier === skipAction ? 'skipped' : 'completed');
+      await Notifications.dismissNotificationAsync(request.identifier);
+      try { await BackgroundTask.registerTaskAsync(retryTask, { minimumInterval: 15 }); }
+      finally { await retryTaskCompletions(); }
+      return;
+    }
+  }
+  if (response.actionIdentifier !== completeAction) return;
   let parsed: ReturnType<typeof actionKey.safeParse>;
   try { parsed = actionKey.safeParse(JSON.parse(key)); } catch { return; }
   if (!parsed.success) return;
   db().runSync('INSERT OR IGNORE INTO completions (response_id, user_id, task_id, notification_id) VALUES (?, ?, ?, ?)',
     request.identifier, parsed.data[0], parsed.data[2], request.identifier);
+  await Notifications.dismissNotificationAsync(request.identifier);
   try { await BackgroundTask.registerTaskAsync(retryTask, { minimumInterval: 15 }); }
   finally { await retryTaskCompletions(); }
 }
@@ -104,8 +141,8 @@ TaskManager.defineTask(retryTask, async () => {
 
 export async function registerTaskNotificationActions() {
   const reschedule = { identifier: rescheduleAction, buttonTitle: 'Reschedule', options: { opensAppToForeground: true } };
-  await Notifications.setNotificationCategoryAsync(taskCategory, [{ identifier: completeAction, buttonTitle: 'Mark completed', options: { opensAppToForeground: Platform.OS !== 'android' } }, reschedule]);
-  await Notifications.setNotificationCategoryAsync(routineCategory, [{ identifier: completeAction, buttonTitle: 'Done', options: { opensAppToForeground: true } }, { identifier: skipAction, buttonTitle: 'Skip', options: { opensAppToForeground: true } }, reschedule]);
+  await Notifications.setNotificationCategoryAsync(taskCategory, [{ identifier: completeAction, buttonTitle: 'Mark completed', options: { opensAppToForeground: false } }, reschedule]);
+  await Notifications.setNotificationCategoryAsync(routineCategory, [{ identifier: completeAction, buttonTitle: 'Done', options: { opensAppToForeground: false } }, { identifier: skipAction, buttonTitle: 'Skip', options: { opensAppToForeground: false } }, reschedule]);
   await Notifications.setNotificationCategoryAsync(specialCategory, [{ ...reschedule, buttonTitle: 'Remind later' }]);
   await Notifications.registerTaskAsync(actionTask);
 }
