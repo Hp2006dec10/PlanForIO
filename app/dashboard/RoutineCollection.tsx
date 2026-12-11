@@ -464,15 +464,17 @@ export default function RoutineCollection({ userId }: { userId: string }) {
         <p className="text-sm text-muted-foreground">Status: {statusLabels[reschedule.row.status]}</p>
         <p className="font-mono text-xs text-muted-foreground">Scheduled: {formatRoutineDate(reschedule.row.date)} · {formatRoutineTime(reschedule.row.time)}</p>
         {reschedule.row.rescheduledAt && <p className="font-mono text-xs text-muted-foreground">Now: {formatRoutineDate(occurrenceDate(reschedule.row, reschedule.routine.rule.timeZone))} · {occurrenceTime(reschedule.row, reschedule.routine.rule.timeZone)}</p>}
-        <div className="space-y-2">
-          <label htmlFor="routine-iteration-date" className="field-label">Iteration date</label>
+        <div className="grid grid-cols-2 gap-3">
+        <div className="min-w-0 space-y-2">
+          <label htmlFor="routine-iteration-date" className="field-label">Date</label>
           <input id="routine-iteration-date" data-initial-focus required type="date" className="field-control" value={targetDate}
             onChange={event => setTargetDate(event.target.value)} />
         </div>
-        <div className="space-y-2">
+        <div className="min-w-0 space-y-2">
           <label htmlFor="routine-iteration-time" className="field-label">Time</label>
           <input id="routine-iteration-time" required type="time" className="field-control" value={targetTime}
             onChange={event => setTargetTime(event.target.value)} />
+        </div>
         </div>
         <p className="text-xs text-muted-foreground">Time zone: {reschedule.routine.rule.timeZone}. A missed iteration moved into the future becomes pending; a completed one stays completed.</p>
       </EditorDialog>}

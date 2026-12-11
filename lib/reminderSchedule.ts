@@ -9,6 +9,10 @@ export type Reminder = {
 export const reminderLimit = 60;
 export const reminderDeliveryGraceMs = 5 * 60_000;
 
+export function reminderIdentifier(userId: string, reminder: Reminder) {
+  return ['planforio', userId, reminder.kind, reminder.id, reminder.at].join(':');
+}
+
 export function planReminderChanges(
   desired: { userId: string; reminders: Reminder[] } | null,
   scheduled: { identifier: string; reminderKey: unknown }[],

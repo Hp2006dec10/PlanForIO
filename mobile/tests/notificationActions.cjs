@@ -9,6 +9,8 @@ const db = new DatabaseSync(':memory:');
 const tasks = new Map();
 const updates = [];
 const dismissed = [];
+const scheduled = [];
+const canceled = [];
 const secure = new Map();
 let online = false;
 let account = 'owner';
@@ -27,7 +29,8 @@ const notifications = {
   registerTaskAsync: async () => {},
   addNotificationResponseReceivedListener: () => {},
   dismissNotificationAsync: async id => dismissed.push(id),
-  getAllScheduledNotificationsAsync: async () => [],
+  getAllScheduledNotificationsAsync: async () => scheduled,
+  cancelScheduledNotificationAsync: async id => { canceled.push(id); const index = scheduled.findIndex(row => row.identifier === id); if (index >= 0) scheduled.splice(index, 1); },
 };
 function load() {
   const filename = path.resolve(__dirname, '../src/taskNotificationActions.native.ts');
@@ -69,6 +72,8 @@ function load() {
   assert.equal(categories.get(actions.specialCategory).actions[0].options.opensAppToForeground, true);
   assert.equal(categories.get(actions.taskCategory).actions[1].options.opensAppToForeground, true);
   const id = '75269866-71af-481f-b342-94bb39cefc27';
+  scheduled.push({ identifier: 'task-later', content: { data: { planforioReminder: JSON.stringify(['owner', 'task', id, '2026-12-11T18:00:00Z', 'Test']) } } });
+  scheduled.push({ identifier: 'other-task', content: { data: { planforioReminder: JSON.stringify(['owner', 'task', 'b49b9a6f-edb0-4f28-a802-17f4a5bb7189', '2026-12-11T18:00:00Z', 'Other']) } } });
   const response = { actionIdentifier: 'mark-complete', notification: { request: {
     identifier: 'reminder', content: { data: { planforioReminder: JSON.stringify(['owner', 'task', id, '', 'Test']) } },
   } } };
@@ -76,6 +81,7 @@ function load() {
   assert.equal(db.prepare('SELECT state FROM completions').get().state, 'pending');
   assert.equal(updates.length, 0);
   assert.deepEqual(dismissed, ['reminder']);
+  assert.deepEqual(canceled, ['task-later']);
   actions = load();
   online = true;
   account = 'another-account';
@@ -90,6 +96,8 @@ function load() {
   assert.equal(db.prepare('SELECT state FROM completions').get().state, 'done');
   const routineId = 'routine-1';
   const occurrence = routineId + '/2026-12-10/18:00';
+  scheduled.push({ identifier: 'routine-later', content: { data: { planforioReminder: JSON.stringify(['owner', 'routine', occurrence, '2026-12-11T18:00:00Z', 'Walk']) } } });
+  scheduled.push({ identifier: 'other-iteration', content: { data: { planforioReminder: JSON.stringify(['owner', 'routine', routineId + '/2026-12-11/18:00', '2026-12-11T18:00:00Z', 'Walk']) } } });
   secure.set('routine-delays-owner', JSON.stringify({ [occurrence]: { id: occurrence } }));
   const routineResponse = { actionIdentifier: 'skip', notification: { request: {
     identifier: 'routine-reminder', content: { data: { planforioReminder: JSON.stringify(['owner', 'routine', occurrence, '', 'Walk']) } },
@@ -98,13 +106,25 @@ function load() {
   await tasks.get('planforio-notification-action')({ data: routineResponse });
   assert.equal(db.prepare('SELECT state FROM routine_actions').get().state, 'pending');
   assert.ok(dismissed.includes('routine-reminder'));
+  assert.deepEqual(canceled, ['task-later', 'routine-later']);
+  scheduled.push({ identifier: 'routine-requeued', content: { data: { planforioReminder: JSON.stringify(['owner', 'routine', occurrence, '2026-12-11T19:00:00Z', 'Walk']) } } });
   online = true;
   await actions.retryTaskCompletions();
+  assert.ok(canceled.includes('routine-requeued'));
   assert.deepEqual(updates.at(-1), { path: '/api/routines/' + routineId, method: 'PATCH', body: { date: '2026-12-10', time: '18:00', status: 'skipped' } });
   assert.equal(db.prepare('SELECT state FROM routine_actions').get().state, 'done');
   assert.deepEqual(JSON.parse(secure.get('routine-delays-owner')), {});
   await tasks.get('planforio-notification-action')({ data: routineResponse });
   assert.equal(updates.filter(item => item.path === '/api/routines/' + routineId).length, 1);
+  const doneOccurrence = routineId + '/2026-12-12/18:00';
+  scheduled.push({ identifier: 'routine-done-later', content: { data: { planforioReminder: JSON.stringify(['owner', 'routine', doneOccurrence, '2026-12-12T19:00:00Z', 'Walk']) } } });
+  const doneResponse = { actionIdentifier: 'mark-complete', notification: { request: {
+    identifier: 'routine-done', content: { data: { planforioReminder: JSON.stringify(['owner', 'routine', doneOccurrence, '', 'Walk']) } },
+  } } };
+  await tasks.get('planforio-notification-action')({ data: doneResponse });
+  assert.ok(canceled.includes('routine-done-later'));
+  assert.ok(scheduled.some(row => row.identifier === 'other-iteration'));
+  assert.deepEqual(updates.at(-1), { path: '/api/routines/' + routineId, method: 'PATCH', body: { date: '2026-12-12', time: '18:00', status: 'completed' } });
   console.log('Verified background action, offline persistence across restart, account isolation, and duplicate prevention.');
   db.close();
 })().catch(error => { console.error(error); process.exitCode = 1; });

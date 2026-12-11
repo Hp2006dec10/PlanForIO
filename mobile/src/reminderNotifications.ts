@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { planReminderChanges, type Reminder } from '../../lib/reminderSchedule';
+import { planReminderChanges, reminderIdentifier, type Reminder } from '../../lib/reminderSchedule';
 import { api, ApiError, onReminderDataChanged } from './api';
 import * as SecureStore from 'expo-secure-store';
 import { routineCategory, specialCategory, taskCategory, registerTaskNotificationActions, retryTaskCompletions, onNotificationTaskCompleted } from './taskNotificationActions';
@@ -103,11 +103,13 @@ async function reconcile(native: Notifications, desired: { userId: string; remin
     await native.cancelScheduledNotificationAsync(identifier);
   }
 
+  if (!desired) return;
   for (const [key, reminder] of schedule) {
     if (signal?.aborted) return;
     const date = new Date(reminder.at);
     if (!(date.getTime() > Date.now())) continue;
     await native.scheduleNotificationAsync({
+      identifier: reminderIdentifier(desired.userId, reminder),
       content: {
         title: reminder.kind === 'task' ? reminder.name : titles[reminder.kind],
         categoryIdentifier: reminder.kind === 'task' ? taskCategory : reminder.kind === 'routine' ? routineCategory : specialCategory,

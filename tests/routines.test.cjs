@@ -11,7 +11,7 @@ require.extensions['.ts'] = (module, filename) => module._compile(ts.transpileMo
 const { routineRuleSchema, scheduledDays, routineToday, formatRoutineDelay, firstRoutineDate, lastRoutineDate } = require('../lib/routineSchedule.ts');
 const { routineOccurrences } = require('../lib/routineOccurrences.ts');
 const { calendarMonth, calendarStats } = require('../lib/routineCalendar.ts');
-const { planReminderChanges, routineReminderClock } = require('../lib/reminderSchedule.ts');
+const { planReminderChanges, reminderIdentifier, routineReminderClock } = require('../lib/reminderSchedule.ts');
 
 const rule = overrides => routineRuleSchema.parse({
   startDate: '2026-12-01', endDate: lastRoutineDate, timeZone: 'Asia/Kolkata', frequency: 'daily',
@@ -53,6 +53,15 @@ test('the device queue keeps matching alerts and cancels stale, duplicate, and s
   assert.deepEqual([...next.schedule.values()], [edited]);
   assert.deepEqual(planReminderChanges(null, scheduled, now).cancel, ['keep', 'duplicate', 'outdated']);
   assert.equal(planReminderChanges(desired, [], Date.parse('2026-12-10')).schedule.size, 0);
+});
+
+test('refreshing the same occurrence uses one device notification identifier', () => {
+  const reminder = { id: 'routine/2026-12-07/09:00', kind: 'routine', name: 'Walk', at: '2026-12-07T03:30:00Z' };
+  const id = reminderIdentifier('owner', reminder);
+  assert.equal(reminderIdentifier('owner', { ...reminder }), id);
+  assert.equal(reminderIdentifier('owner', { ...reminder, name: 'Morning walk' }), id);
+  assert.notEqual(reminderIdentifier('owner', { ...reminder, at: '2026-12-07T03:35:00Z' }), id);
+  assert.notEqual(reminderIdentifier('other-owner', reminder), id);
 });
 
 test('a refresh preserves delayed delivery and replaces a rescheduled deadline', () => {

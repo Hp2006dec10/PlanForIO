@@ -42,6 +42,19 @@ function db() {
 type Completion = { response_id: string; user_id: string; task_id: string; notification_id: string };
 type RoutineAction = { response_id: string; user_id: string; routine_id: string; date: string; time: string; status: string };
 
+async function cancelScheduledItem(userId: string, kind: 'task' | 'routine', id: string) {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  for (const notification of scheduled) {
+    const key = notification.content.data?.planforioReminder;
+    if (typeof key !== 'string') continue;
+    let values: unknown;
+    try { values = JSON.parse(key); } catch { continue; }
+    if (Array.isArray(values) && values.length === 5 && values[0] === userId && values[1] === kind && values[2] === id) {
+      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+    }
+  }
+}
+
 async function flush() {
   if (!db().getFirstSync('SELECT 1 FROM completions WHERE state = ?', 'pending')
     && !db().getFirstSync('SELECT 1 FROM routine_actions WHERE state = ?', 'pending')) return false;
@@ -56,19 +69,10 @@ async function flush() {
     } catch (error) {
       if (!(error instanceof ApiError) || ![403, 404].includes(error.status)) throw error;
     }
+    await Notifications.dismissNotificationAsync(item.notification_id);
+    await cancelScheduledItem(item.user_id, 'task', item.task_id);
     db().runSync('UPDATE completions SET state = ? WHERE response_id = ?', 'done', item.response_id);
     completedListeners.forEach(listener => listener());
-    await Notifications.dismissNotificationAsync(item.notification_id);
-    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-    for (const notification of scheduled) {
-      const key = notification.content.data?.planforioReminder;
-      if (typeof key !== 'string') continue;
-      let parsed: ReturnType<typeof actionKey.safeParse>;
-      try { parsed = actionKey.safeParse(JSON.parse(key)); } catch { continue; }
-      if (parsed.success && parsed.data[0] === item.user_id && parsed.data[2] === item.task_id) {
-        await Notifications.cancelScheduledNotificationAsync(notification.identifier);
-      }
-    }
   }
   const routineActions = db().getAllSync<RoutineAction>(
     'SELECT * FROM routine_actions WHERE state = ? AND user_id = ?', 'pending', user.user.id,
@@ -83,6 +87,7 @@ async function flush() {
     const saved = JSON.parse(await SecureStore.getItemAsync(key) ?? '{}');
     delete saved[[item.routine_id, item.date, item.time].join('/')];
     await SecureStore.setItemAsync(key, JSON.stringify(saved));
+    await cancelScheduledItem(item.user_id, 'routine', [item.routine_id, item.date, item.time].join('/'));
     db().runSync('UPDATE routine_actions SET state = ? WHERE response_id = ?', 'done', item.response_id);
     completedListeners.forEach(listener => listener());
   }
@@ -107,6 +112,7 @@ async function handle(response: Notifications.NotificationResponse) {
       db().runSync('INSERT OR IGNORE INTO routine_actions (response_id, user_id, routine_id, date, time, status) VALUES (?, ?, ?, ?, ?, ?)',
         request.identifier, values[0], routineId, date, time, response.actionIdentifier === skipAction ? 'skipped' : 'completed');
       await Notifications.dismissNotificationAsync(request.identifier);
+      await cancelScheduledItem(values[0], 'routine', values[2]);
       try { await BackgroundTask.registerTaskAsync(retryTask, { minimumInterval: 15 }); }
       finally { await retryTaskCompletions(); }
       return;
@@ -119,6 +125,7 @@ async function handle(response: Notifications.NotificationResponse) {
   db().runSync('INSERT OR IGNORE INTO completions (response_id, user_id, task_id, notification_id) VALUES (?, ?, ?, ?)',
     request.identifier, parsed.data[0], parsed.data[2], request.identifier);
   await Notifications.dismissNotificationAsync(request.identifier);
+  await cancelScheduledItem(parsed.data[0], 'task', parsed.data[2]);
   try { await BackgroundTask.registerTaskAsync(retryTask, { minimumInterval: 15 }); }
   finally { await retryTaskCompletions(); }
 }

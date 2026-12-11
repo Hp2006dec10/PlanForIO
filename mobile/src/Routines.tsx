@@ -254,14 +254,16 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged 
       <Txt muted>Status: {iteration.row.status}</Txt>
       <Txt mono size={12} muted>Scheduled: {formatRoutineDate(iteration.row.date)} · {formatRoutineTime(iteration.row.time)}</Txt>
       {iteration.row.rescheduledAt && <Txt mono size={12} muted>Now: {formatRoutineDate(occurrenceDate(iteration.row, iteration.routine.rule.timeZone))} · {occurrenceTime(iteration.row, iteration.routine.rule.timeZone)}</Txt>}
-      <DateField label="Iteration date" dateOnly value={targetDate} onChange={setTargetDate} />
-      <View style={{ gap: 6 }}><Txt medium>Time</Txt>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+      <View style={{ flex: 1, minWidth: 0 }}><DateField label="Date" dateOnly value={targetDate} onChange={setTargetDate} /></View>
+      <View style={{ flex: 1, minWidth: 0, gap: 6 }}><Txt medium>Time</Txt>
         {Platform.OS === 'web' ? <input aria-label="Iteration time" type="time" value={targetTime} onChange={event => setTargetTime(event.target.value)}
           style={{ color: colors.foreground, background: colors.background, border: `1px solid ${colors.border}`, borderRadius: 4, padding: 10, minHeight: 40, font: 'inherit' }} />
           : <Button onPress={() => setEditingTime(true)}>{timeDate.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</Button>}
         {editingTime && Platform.OS !== 'web' && <DateTimePicker mode="time" value={timeDate} display={Platform.OS === 'ios' ? 'spinner' : 'clock'}
           onValueChange={(_, date) => { if (date) setTargetTime(`${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`); if (Platform.OS !== 'ios') setEditingTime(false); }} onDismiss={() => setEditingTime(false)} />}
         {editingTime && Platform.OS === 'ios' && <Button onPress={() => setEditingTime(false)}>Done choosing time</Button>}
+      </View>
       </View>
       <Txt size={12} muted>Time zone: {iteration.routine.rule.timeZone}. A missed iteration moved into the future becomes pending; a completed one stays completed.</Txt>
       <ErrorMessage message={iterationError} />
