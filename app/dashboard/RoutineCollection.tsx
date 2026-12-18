@@ -6,12 +6,15 @@ import { FilterSelect, ListSearch } from '@/app/components/ListFilters';
 import ResponsiveListFilters from '@/app/components/ResponsiveListFilters';
 import EditorDialog from '@/app/components/EditorDialog';
 import {
-  formatRoutineDate, formatRoutineTime, occurrenceDate, occurrenceKey, occurrenceTime, routineTime24, routineToday, scheduledDays, shiftDate,
+  formatRoutineDate, formatRoutineTime, occurrenceDate, occurrenceKey, occurrenceTime, routineOccurrenceOverrideSchema, routineTime24, routineToday, scheduledDays, shiftDate,
   type RoutineAction, type RoutineDetails, type RoutineOccurrence, type RoutineStatus, type RoutineSummary, type RoutineView,
 } from '@/lib/routineSchedule';
 import RoutineEditor from './RoutineEditor';
 import RoutineGuide from './RoutineGuide';
 import RoutineCalendarDialog from './RoutineCalendarDialog';
+import { useOptimisticResource } from '@/lib/useOptimisticResource';
+import { applyRoutineAction, applyRoutineReschedule } from '@/lib/routineState';
+import { routineReminderClock } from '@/lib/reminderSchedule';
 
 const views: { id: RoutineView; label: string }[] = [
   { id: 'today', label: 'Today' },
@@ -47,7 +50,7 @@ export default function RoutineCollection({ userId }: { userId: string }) {
   const [pages, setPages] = useState<string[]>([]);
   const cursor = pages[pages.length - 1];
   const query = new URLSearchParams({ view, ...(view === 'upcoming' || view === 'history' ? { days: '3' } : {}), ...(cursor ? { cursor } : {}) }).toString();
-  const [result, setResult] = useState<{ query: string; data: RoutineList | null; error: string } | null>(null);
+  const { data: result, setData: setResult, mutate, capture } = useOptimisticResource<{ query: string; data: RoutineList | null; error: string } | null>(null);
   const [reload, setReload] = useState(0);
   const [filters, setFilters] = useState(defaultFilters);
   const [reschedule, setReschedule] = useState<{ row: RoutineOccurrence; routine: RoutineSummary } | null>(null);
@@ -101,11 +104,12 @@ export default function RoutineCollection({ userId }: { userId: string }) {
     async function load() {
       if (fetching || controller.signal.aborted) return;
       fetching = true;
+      const current = capture();
       try {
         const data = await routineRequest<RoutineList>('/api/routines?' + query, { signal: controller.signal, cache: 'no-store' });
-        if (!controller.signal.aborted) setResult({ query, data, error: '' });
+        if (!controller.signal.aborted && current()) setResult({ query, data, error: '' });
       } catch (error) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && current()) {
           setResult(previous => ({
             query, data: previous?.query === query ? previous.data : null,
             error: (error as Error).message,
@@ -124,7 +128,7 @@ export default function RoutineCollection({ userId }: { userId: string }) {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
     };
-  }, [query, reload]);
+  }, [query, reload, capture, setResult]);
 
   function changeView(next: RoutineView) {
     setView(next);
@@ -171,9 +175,13 @@ export default function RoutineCollection({ userId }: { userId: string }) {
     pendingAction.current = key;
     setBusy(key);
     setActionError('');
+    const edit = mutate(previous => previous?.query === query && previous.data
+      ? { ...previous, data: applyRoutineAction(previous.data, row, status) } : previous);
     try {
       await writeRoutine('/api/routines/' + row.routineId, 'PATCH', { date: row.date, time: row.time, status });
+      edit.commit();
     } catch (error) {
+      edit.rollback();
       setActionError((error as Error).message);
     } finally {
       setReload(previous => previous + 1);
@@ -192,15 +200,22 @@ export default function RoutineCollection({ userId }: { userId: string }) {
   async function saveReschedule(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!reschedule) return;
+    if (!routineOccurrenceOverrideSchema.safeParse({ date: reschedule.row.date, time: reschedule.row.time, targetDate, targetTime }).success) {
+      setRescheduleError('Choose a valid date and time.'); return;
+    }
     setSavingIteration(true); setRescheduleError('');
+    const saved = reschedule;
+    const at = routineReminderClock(saved.routine.rule.timeZone)(targetDate, targetTime).toISOString();
+    const edit = mutate(previous => previous?.query === query && previous.data
+      ? { ...previous, data: applyRoutineReschedule(previous.data, saved.row, at) } : previous);
+    setReschedule(null);
     try {
-      await writeRoutine('/api/routines/' + reschedule.row.routineId, 'POST', {
-        date: reschedule.row.date, time: reschedule.row.time, targetDate, targetTime,
+      await writeRoutine('/api/routines/' + saved.row.routineId, 'POST', {
+        date: saved.row.date, time: saved.row.time, targetDate, targetTime,
       });
-      setReschedule(null);
-      setReload(previous => previous + 1);
-    } catch (error) { setRescheduleError((error as Error).message); }
-    finally { setSavingIteration(false); }
+      edit.commit();
+    } catch (error) { edit.rollback(); setReschedule(saved); setRescheduleError((error as Error).message); }
+    finally { setReload(previous => previous + 1); setSavingIteration(false); }
   }
 
   const search = filters.search.trim().toLowerCase();
@@ -281,7 +296,7 @@ export default function RoutineCollection({ userId }: { userId: string }) {
               <h3 className="text-sm font-medium [overflow-wrap:anywhere]">{routine.name}</h3>
               {routine.notes && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{routine.notes}</p>}
               <p className="font-mono text-xs text-muted-foreground tabular-nums">
-                {occurrenceTime(row, routine.rule.timeZone)}{row.rescheduledAt && ' · Rescheduled'}
+                {occurrenceTime(row, routine.rule.timeZone)}{row.rescheduledAt && row.status !== 'completed' && ' · rescheduled'}
                 {row.status !== 'pending' && <span className={row.status === 'missed' || row.status === 'overdue' ? 'text-destructive' : undefined}> · {statusLabels[row.status]}</span>}
               </p>
               {routine.rule.timeZone !== localZone && (

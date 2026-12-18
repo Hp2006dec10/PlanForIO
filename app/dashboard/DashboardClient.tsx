@@ -16,7 +16,8 @@ import AnniversaryFilters from '../components/AnniversaryFilters';
 import AnniversaryModal from '../components/AnniversaryModal';
 import { Task, CollectionSummary, TaskPage, UserInfo, Anniversary } from './types';
 import RoutineCollection from './RoutineCollection';
-import { applyTaskCountChange, emptyTaskCounts, useTaskPages } from '@/lib/useTaskPages';
+import { applyTaskCountChange, createTaskDraft, emptyTaskCounts, useTaskPages } from '@/lib/useTaskPages';
+import { useOptimisticResource } from '@/lib/useOptimisticResource';
 
 interface DashboardClientProps {
   user: UserInfo;
@@ -37,7 +38,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   const pendingToggles = useRef(new Set<string>());
   const main = useRef<HTMLElement>(null);
   const taskSentinel = useRef<HTMLDivElement>(null);
-  const [lists, setLists] = useState<CollectionSummary[]>(initialLists);
+  const { data: lists, mutate: mutateLists } = useOptimisticResource<CollectionSummary[]>(initialLists);
   const [selectedListId, setSelectedListId] = useState<string | null>(
     initialLists.length > 0 ? initialLists[0].id : null
   );
@@ -78,7 +79,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   const activeListId = activeList?.id ?? null;
   const isAnniversaryActive = activeList?.type === 'anniversary';
   const isRoutineActive = activeList?.type === 'routine';
-  const taskPages = useTaskPages(isAnniversaryActive || isRoutineActive ? undefined : activeList?.id, {
+  const taskPages = useTaskPages(isAnniversaryActive || isRoutineActive || activeList?.id.startsWith('local-') ? undefined : activeList?.id, {
     search: searchQuery, status: statusFilter, priority: priorityFilter, sort: sortBy, order: sortOrder,
   }, requestTaskPage);
   const { hasMore, loadMore } = taskPages;
@@ -93,22 +94,27 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     return () => observer.disconnect();
   }, [hasMore, loadMore]);
 
-  const deleteAfterConfirmation = async (endpoint: string, options: ConfirmOptions, failureMessage: string) => {
+  const deleteAfterConfirmation = async (endpoint: string, options: ConfirmOptions, failureMessage: string,
+    optimistic?: () => { commit: () => void; rollback: () => void }) => {
     if (pendingDeletions.current.has(endpoint)) return false;
     pendingDeletions.current.add(endpoint);
     const opener = document.activeElement;
+    let edit: ReturnType<NonNullable<typeof optimistic>> | undefined;
 
     try {
       if (!await showConfirm(options)) return false;
+      edit = optimistic?.();
 
       setErrorMessage('');
       const res = await fetch(endpoint, { method: 'DELETE' });
       const data = await res.json();
 
       if (!res.ok || !data.success) {
+        edit?.rollback();
         setErrorMessage(data.message || failureMessage);
         return false;
       }
+      edit?.commit();
 
       if (opener && document.activeElement === opener) {
         const fallback = opener.closest('[role="dialog"]')?.querySelector<HTMLElement>('[data-message-focus-fallback]')
@@ -118,6 +124,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
 
       return true;
     } catch {
+      edit?.rollback();
       setErrorMessage(failureMessage);
       return false;
     } finally {
@@ -129,6 +136,10 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   const handleCreateList = async (name: string) => {
     setIsLoading(true);
     setErrorMessage('');
+    const now = new Date().toISOString();
+    const draft: CollectionSummary = { id: `local-${Date.now()}`, name: name.trim(), userId: user.id,
+      type: 'regular', createdAt: now, updatedAt: now, taskCounts: emptyTaskCounts };
+    const edit = mutateLists(previous => [...previous, draft]);
     try {
       const res = await fetch('/api/lists', {
         method: 'POST',
@@ -138,14 +149,16 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       const data = await res.json();
 
       if (res.ok && data.success) {
-        setLists(prev => [...prev, { ...data.list, taskCounts: emptyTaskCounts }]);
+        edit.commit(previous => [...previous, { ...data.list, taskCounts: emptyTaskCounts }]);
         setSelectedListId(data.list.id);
         return true;
       } else {
+        edit.rollback();
         setErrorMessage(data.message || 'Failed to create list');
         return false;
       }
     } catch {
+      edit.rollback();
       setErrorMessage('Network error, please try again.');
       return false;
     } finally {
@@ -156,6 +169,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   const handleRenameList = async (listId: string, name: string) => {
     setIsLoading(true);
     setErrorMessage('');
+    const edit = mutateLists(previous => previous.map(list => list.id === listId ? { ...list, name: name.trim() } : list));
     try {
       const res = await fetch(`/api/lists/${listId}`, {
         method: 'PUT',
@@ -165,13 +179,15 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       const data = await res.json();
 
       if (res.ok && data.success) {
-        setLists(prev => prev.map(l => l.id === listId ? { ...l, name: data.list.name } : l));
+        edit.commit(previous => previous.map(list => list.id === listId ? { ...list, name: data.list.name } : list));
         return true;
       } else {
+        edit.rollback();
         setErrorMessage(data.message || 'Failed to rename list');
         return false;
       }
     } catch {
+      edit.rollback();
       setErrorMessage('Network error');
       return false;
     } finally {
@@ -188,9 +204,8 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       message: `“${list.name}” and all of its tasks will be permanently deleted.`,
       confirmLabel: 'Delete collection',
       destructive: true,
-    }, 'Could not delete the collection. Please try again.');
+    }, 'Could not delete the collection. Please try again.', () => mutateLists(previous => previous.filter(item => item.id !== list.id)));
 
-    if (deleted) setLists(previous => previous.filter(item => item.id !== list.id));
     return deleted;
   };
 
@@ -217,6 +232,11 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     setIsLoading(true);
     setErrorMessage('');
 
+    const before = editingTask ?? undefined;
+    const draft = createTaskDraft(user.id, activeListId!, payload, before);
+    const taskEdit = taskPages.optimisticTask(before, draft);
+    const countEdit = mutateLists(previous => applyTaskCountChange(previous, before, draft));
+    setTaskModalOpen(false);
     try {
       let res;
       if (editingTask) {
@@ -236,15 +256,17 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       const data = await res.json();
 
       if (res.ok && data.success) {
-        setLists(prev => applyTaskCountChange(prev, editingTask ?? undefined, data.task));
-        taskPages.saveTask(data.task, editingTask ?? undefined);
-        setTaskModalOpen(false);
+        taskEdit.commit(data.task);
+        countEdit.commit(previous => applyTaskCountChange(previous, before, data.task));
+        taskPages.refresh();
         return true;
       } else {
+        taskEdit.rollback(); countEdit.rollback(); setTaskModalOpen(true);
         setErrorMessage(data.message || 'Failed to save task');
         return false;
       }
     } catch {
+      taskEdit.rollback(); countEdit.rollback(); setTaskModalOpen(true);
       setErrorMessage('Network error');
       return false;
     } finally {
@@ -256,17 +278,17 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     const task = taskPages.tasks.find(item => item.id === taskId);
     if (!task) return;
 
-    const deleted = await deleteAfterConfirmation(`/api/tasks/${task.id}`, {
+    await deleteAfterConfirmation(`/api/tasks/${task.id}`, {
       title: 'Delete task?',
       message: `“${task.name}” will be permanently deleted.`,
       confirmLabel: 'Delete task',
       destructive: true,
-    }, 'Could not delete the task. Please try again.');
-
-    if (deleted) {
-      setLists(previous => applyTaskCountChange(previous, task));
-      taskPages.updateTask(task);
-    }
+    }, 'Could not delete the task. Please try again.', () => {
+      const taskEdit = taskPages.optimisticTask(task);
+      const countEdit = mutateLists(previous => applyTaskCountChange(previous, task));
+      return { commit: () => { taskEdit.commit(); countEdit.commit(); },
+        rollback: () => { taskEdit.rollback(); countEdit.rollback(); } };
+    });
   };
 
   const handleToggleTaskStatus = async (task: Task) => {
@@ -274,6 +296,9 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     pendingToggles.current.add(task.id);
     const nextStatus = task.status === 'completed' ? 'pending' : 'completed';
     setErrorMessage('');
+    const draft = { ...task, status: nextStatus };
+    const taskEdit = taskPages.optimisticTask(task, draft);
+    const countEdit = mutateLists(previous => applyTaskCountChange(previous, task, draft));
 
     try {
       const res = await fetch(`/api/tasks/${task.id}`, {
@@ -284,9 +309,10 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       const data = await res.json();
 
       if (!res.ok || !data.success) throw new Error(data.message || 'Could not update the task.');
-      setLists(previous => applyTaskCountChange(previous, task, data.task));
-      taskPages.updateTask(task, data.task);
+      taskEdit.commit(data.task);
+      countEdit.commit(previous => applyTaskCountChange(previous, task, data.task));
     } catch {
+      taskEdit.rollback(); countEdit.rollback();
       setErrorMessage('Could not update the task. Please try again.');
     } finally {
       pendingToggles.current.delete(task.id);
@@ -313,6 +339,14 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
   }) => {
     setIsLoading(true);
     setErrorMessage('');
+    const before = editingAnniversary ?? undefined;
+    const now = new Date().toISOString();
+    const draft: Anniversary = { id: `local-${Date.now()}`, userId: user.id, listId: activeListId!, createdAt: now,
+      updatedAt: now, ...before, ...payload };
+    const replace = (previous: CollectionSummary[], after: Anniversary) => previous.map(list => list.id === draft.listId
+      ? { ...list, anniversaries: [after, ...(list.anniversaries ?? []).filter(item => item.id !== before?.id && item.id !== after.id)] } : list);
+    const edit = mutateLists(previous => replace(previous, draft));
+    setAnniversaryModalOpen(false);
 
     try {
       let res;
@@ -333,28 +367,15 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
       const data = await res.json();
 
       if (res.ok && data.success) {
-        setLists(prev => prev.map(l => {
-          if (l.id !== activeListId) return l;
-          const currentAnniversaries = l.anniversaries || [];
-          if (editingAnniversary) {
-            return {
-              ...l,
-              anniversaries: currentAnniversaries.map(a => a.id === editingAnniversary.id ? data.anniversary : a)
-            };
-          } else {
-            return {
-              ...l,
-              anniversaries: [data.anniversary, ...currentAnniversaries]
-            };
-          }
-        }));
-        setAnniversaryModalOpen(false);
+        edit.commit(previous => replace(previous, data.anniversary));
         return true;
       } else {
+        edit.rollback(); setAnniversaryModalOpen(true);
         setErrorMessage(data.message || 'Failed to save special date');
         return false;
       }
     } catch {
+      edit.rollback(); setAnniversaryModalOpen(true);
       setErrorMessage('Network error');
       return false;
     } finally {
@@ -366,18 +387,14 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
     const anniversary = activeList?.anniversaries?.find(item => item.id === anniversaryId);
     if (!anniversary) return;
 
-    const deleted = await deleteAfterConfirmation(`/api/anniversaries/${anniversary.id}`, {
+    await deleteAfterConfirmation(`/api/anniversaries/${anniversary.id}`, {
       title: 'Delete special date?',
       message: `“${anniversary.name}” will be permanently deleted.`,
       confirmLabel: 'Delete special date',
       destructive: true,
-    }, 'Could not delete the special date. Please try again.');
-
-    if (deleted) {
-      setLists(previous => previous.map(list => list.id === anniversary.listId
+    }, 'Could not delete the special date. Please try again.', () => mutateLists(previous => previous.map(list => list.id === anniversary.listId
         ? { ...list, anniversaries: list.anniversaries?.filter(item => item.id !== anniversary.id) }
-        : list));
-    }
+        : list)));
   };
 
   // Filter and Sort active anniversaries
@@ -449,7 +466,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
         user={user}
         lists={lists}
         activeListId={activeListId}
-        setActiveListId={setSelectedListId}
+        setActiveListId={id => { if (!id || !id.startsWith('local-')) setSelectedListId(id); }}
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
         onCreateList={handleCreateList}
@@ -583,6 +600,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                             <AnniversaryCard
                               key={anniversary.id}
                               anniversary={anniversary}
+                              pending={isLoading}
                               onEdit={handleOpenEditAnniversary}
                               onDelete={handleDeleteAnniversary}
                               mounted={mounted}
@@ -632,6 +650,7 @@ export default function DashboardClient({ user, initialLists }: DashboardClientP
                             <TaskCard
                               key={task.id}
                               task={task}
+                              pending={taskPages.pendingTaskIds.has(task.id)}
                               onToggleStatus={handleToggleTaskStatus}
                               onEdit={handleOpenEditTask}
                               onDelete={handleDeleteTask}

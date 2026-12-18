@@ -15,6 +15,8 @@ const secure = new Map();
 let online = false;
 let account = 'owner';
 let category;
+let lastResponse = null;
+let updateHook;
 const categories = new Map();
 const sql = {
   execSync: sql => db.exec(sql),
@@ -28,6 +30,7 @@ const notifications = {
   setNotificationCategoryAsync: async (id, actions) => { category = { id, actions }; categories.set(id, category); },
   registerTaskAsync: async () => {},
   addNotificationResponseReceivedListener: () => {},
+  getLastNotificationResponse: () => lastResponse,
   dismissNotificationAsync: async id => dismissed.push(id),
   getAllScheduledNotificationsAsync: async () => scheduled,
   cancelScheduledNotificationAsync: async id => { canceled.push(id); const index = scheduled.findIndex(row => row.identifier === id); if (index >= 0) scheduled.splice(index, 1); },
@@ -49,6 +52,7 @@ function load() {
         if (!online) throw new Error('offline');
         if (path === '/api/auth/me') return { user: { id: account } };
         updates.push({ path, method, body });
+        if (updateHook) await updateHook(path);
       },
     };
     return require(name);
@@ -125,6 +129,69 @@ function load() {
   assert.ok(canceled.includes('routine-done-later'));
   assert.ok(scheduled.some(row => row.identifier === 'other-iteration'));
   assert.deepEqual(updates.at(-1), { path: '/api/routines/' + routineId, method: 'PATCH', body: { date: '2026-12-12', time: '18:00', status: 'completed' } });
-  console.log('Verified background action, offline persistence across restart, account isolation, and duplicate prevention.');
+  const responseFor = (identifier, kind, id, raw = false) => {
+    const data = { planforioReminder: JSON.stringify(['owner', kind, id, '', 'Test']) };
+    return { actionIdentifier: 'mark-complete', notification: { request: {
+      identifier, content: raw ? { dataString: JSON.stringify(data) } : { data },
+    } } };
+  };
+  const rawRoutine = responseFor('raw-routine', 'routine', 'routine-raw/2026-12-18/18:00', true);
+  // A cold-start task must keep running until its API update finishes, without a live listener.
+  let resumeUpdate;
+  const blockedUpdate = new Promise(resolve => { resumeUpdate = resolve; });
+  let updateStarted = false;
+  let backgroundFinished = false;
+  updateHook = async path => {
+    if (path === '/api/routines/routine-raw') { updateStarted = true; await blockedUpdate; }
+  };
+  const background = tasks.get('planforio-notification-action')({ data: rawRoutine }).then(result => {
+    backgroundFinished = true;
+    return result;
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updateStarted, true);
+  assert.equal(backgroundFinished, false, 'Do not let Android tear down the runtime before completion sync finishes.');
+  assert.equal(db.prepare("SELECT state FROM routine_actions WHERE response_id = 'raw-routine'").get().state, 'pending');
+  resumeUpdate();
+  assert.equal(await background, notifications.BackgroundNotificationTaskResult.NewData);
+  updateHook = undefined;
+  assert.equal(db.prepare("SELECT state FROM routine_actions WHERE response_id = 'raw-routine'").get().state, 'done');
+  assert.ok(dismissed.includes('raw-routine'));
+  assert.deepEqual(updates.at(-1), { path: '/api/routines/routine-raw', method: 'PATCH', body: { date: '2026-12-18', time: '18:00', status: 'completed' } });
+  const rawTaskId = '11111111-1111-4111-8111-111111111111';
+  await tasks.get('planforio-notification-action')({ data: responseFor('raw-task', 'task', rawTaskId, true) });
+  assert.equal(db.prepare("SELECT state FROM completions WHERE response_id = 'raw-task'").get().state, 'done');
+  assert.ok(dismissed.includes('raw-task'));
+  const beforeMalformed = updates.length;
+  await tasks.get('planforio-notification-action')({ data: { ...rawRoutine, notification: { request: { identifier: 'malformed', content: { dataString: '{' } } } } });
+  assert.equal(updates.length, beforeMalformed);
+
+  // Replay a cold-start response whose live event was missed.
+  lastResponse = responseFor('saved-routine', 'routine', 'routine-saved/2026-12-18/18:00');
+  actions = load();
+  await actions.registerTaskNotificationActions();
+  assert.equal(db.prepare("SELECT state FROM routine_actions WHERE response_id = 'saved-routine'").get().state, 'done');
+  const beforeDuplicate = updates.length;
+  await actions.handleNotificationAction(lastResponse);
+  assert.equal(updates.length, beforeDuplicate);
+  lastResponse = null;
+
+  // Enqueue another task after an active sync has already read pending tasks.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  updateHook = async path => { if (path === '/api/tasks/' + rawTaskId) { entered(); await held; } };
+  const first = actions.handleNotificationAction(responseFor('held-task', 'task', rawTaskId));
+  await started;
+  const second = actions.handleNotificationAction(responseFor('late-task', 'task', '22222222-2222-4222-8222-222222222222'));
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  await Promise.all([first, second]);
+  updateHook = undefined;
+  assert.equal(db.prepare("SELECT state FROM completions WHERE response_id = 'late-task'").get().state, 'done');
+  assert.equal(db.prepare("SELECT count(*) AS count FROM completions WHERE state = 'pending'").get().count, 0);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM routine_actions WHERE state = 'pending'").get().count, 0);
+  console.log('Verified raw Android actions, cold-start replay, late arrivals during sync, offline persistence, account isolation, and duplicate prevention.');
   db.close();
 })().catch(error => { console.error(error); process.exitCode = 1; });

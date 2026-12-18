@@ -12,6 +12,7 @@ interface TaskCardProps {
   onEdit: (task: Task) => void;
   onDelete: (taskId: string) => Promise<void>;
   mounted: boolean;
+  pending?: boolean;
 }
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -41,7 +42,7 @@ function getDueDateLabel(due: Date) {
   return `${day} · ${time}`;
 }
 
-export default function TaskCard({ task, onToggleStatus, onEdit, onDelete, mounted }: TaskCardProps) {
+export default function TaskCard({ task, onToggleStatus, onEdit, onDelete, mounted, pending = false }: TaskCardProps) {
   const isCompleted = task.status === 'completed';
   const isInProgress = task.status === 'in_progress';
   const date = mounted && task.dueDate ? new Date(task.dueDate) : null;
@@ -86,6 +87,7 @@ export default function TaskCard({ task, onToggleStatus, onEdit, onDelete, mount
         type="button"
         aria-label={isCompleted ? 'Mark task incomplete' : 'Mark task complete'}
         aria-pressed={isCompleted}
+        disabled={pending}
         onClick={() => onToggleStatus(task)}
         className="icon-button"
       >
@@ -114,10 +116,10 @@ export default function TaskCard({ task, onToggleStatus, onEdit, onDelete, mount
         </div>
       </div>
       <div className="flex shrink-0">
-        <button type="button" onClick={() => onEdit(task)} className="icon-button min-w-8" title="Edit task" aria-label="Edit task">
+        <button type="button" disabled={pending} onClick={() => onEdit(task)} className="icon-button min-w-8" title="Edit task" aria-label="Edit task">
           <Pencil aria-hidden="true" className="size-4" />
         </button>
-        <button type="button" onClick={() => onDelete(task.id)} className="icon-button min-w-8 hover:text-destructive" title="Delete task" aria-label="Delete task">
+        <button type="button" disabled={pending} onClick={() => onDelete(task.id)} className="icon-button min-w-8 hover:text-destructive" title="Delete task" aria-label="Delete task">
           <Trash2 aria-hidden="true" className="size-4" />
         </button>
       </div>

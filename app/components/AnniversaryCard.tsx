@@ -10,6 +10,7 @@ interface AnniversaryCardProps {
   onEdit: (anniversary: Anniversary) => void;
   onDelete: (id: string) => Promise<void>;
   mounted: boolean;
+  pending?: boolean;
 }
 
 const getAnniversaryLabel = (dateStr: string | Date | null) => {
@@ -47,7 +48,7 @@ const getAnniversaryLabel = (dateStr: string | Date | null) => {
 };
 
 export default function AnniversaryCard({
-  anniversary, onEdit, onDelete, mounted,
+  anniversary, onEdit, onDelete, mounted, pending = false,
 }: AnniversaryCardProps) {
   const date = new Date(anniversary.date);
   const dateInfo = mounted ? getAnniversaryLabel(anniversary.date) : null;
@@ -80,10 +81,10 @@ export default function AnniversaryCard({
         )}
       </div>
       <div className="flex shrink-0">
-        <button type="button" onClick={() => onEdit(anniversary)} className="icon-button min-w-8" title="Edit date" aria-label="Edit date">
+        <button type="button" disabled={pending} onClick={() => onEdit(anniversary)} className="icon-button min-w-8" title="Edit date" aria-label="Edit date">
           <Pencil aria-hidden="true" className="size-4" />
         </button>
-        <button type="button" onClick={() => onDelete(anniversary.id)} className="icon-button min-w-8 hover:text-destructive" title="Delete date" aria-label="Delete date">
+        <button type="button" disabled={pending} onClick={() => onDelete(anniversary.id)} className="icon-button min-w-8 hover:text-destructive" title="Delete date" aria-label="Delete date">
           <Trash2 aria-hidden="true" className="size-4" />
         </button>
       </div>

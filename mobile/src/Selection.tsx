@@ -6,7 +6,8 @@ import { Button, ErrorMessage, Sheet, Txt, s, useTheme } from './ui';
 
 export type SelectionItem = { id: string; name: string; endpoint: string };
 
-export function useSelection(onDeleted: (ids: string[]) => Promise<void>, warning = '') {
+export function useSelection(onDeleted: (ids: string[]) => Promise<void>, warning = '',
+  optimisticDelete?: (items: SelectionItem[]) => { commit: (deleted: string[]) => void }) {
   const { colors } = useTheme();
   const [items, setItems] = useState<SelectionItem[]>([]);
   const [confirmation, setConfirmation] = useState<SelectionItem[] | null>(null);
@@ -20,16 +21,20 @@ export function useSelection(onDeleted: (ids: string[]) => Promise<void>, warnin
   async function remove() {
     if (pending.current || !confirmation) return;
     pending.current = true; setBusy(true); setError('');
+    const rows = confirmation;
+    const edit = optimisticDelete?.(rows);
+    if (edit) setConfirmation(null);
     const deleted: string[] = [];
     const failed: SelectionItem[] = [];
     const failures: string[] = [];
-    for (const item of confirmation) {
+    for (const item of rows) {
       try { await api(item.endpoint, 'DELETE'); deleted.push(item.id); }
       catch (error) {
         if (error instanceof ApiError && error.status === 404) deleted.push(item.id);
         else { failed.push(item); failures.push(`${item.name}: ${(error as Error).message}`); }
       }
     }
+    edit?.commit(deleted);
     setItems(previous => previous.filter(item => !deleted.includes(item.id)));
     setConfirmation(failed.length ? failed : null);
     try { if (deleted.length) await onDeleted(deleted); }
@@ -57,13 +62,13 @@ export function useSelection(onDeleted: (ids: string[]) => Promise<void>, warnin
   };
 }
 
-export function SelectableRow({ item, selection, onEdit, children, actions, trailingAction, accessibilityHint }: {
-  item: SelectionItem; selection: ReturnType<typeof useSelection>; onEdit: () => void; children: ReactNode; actions?: ReactNode; trailingAction?: ReactNode; accessibilityHint?: string;
+export function SelectableRow({ item, selection, onEdit, children, actions, trailingAction, accessibilityHint, disabled = false }: {
+  item: SelectionItem; selection: ReturnType<typeof useSelection>; onEdit: () => void; children: ReactNode; actions?: ReactNode; trailingAction?: ReactNode; accessibilityHint?: string; disabled?: boolean;
 }) {
   const { colors } = useTheme();
   const selecting = selection.items.length > 0;
   const checked = selection.items.some(row => row.id === item.id);
-  return <View style={{ backgroundColor: checked ? colors.muted : 'transparent' }}><View style={{ flexDirection: 'row', alignItems: 'flex-start' }}><Pressable disabled={selection.busy} accessibilityRole={selecting ? 'checkbox' : 'button'} accessibilityLabel={item.name}
+  return <View style={{ backgroundColor: checked ? colors.muted : 'transparent' }}><View style={{ flexDirection: 'row', alignItems: 'flex-start' }}><Pressable disabled={disabled || selection.busy} accessibilityRole={selecting ? 'checkbox' : 'button'} accessibilityLabel={item.name}
     accessibilityHint={selecting ? 'Tap to change selection' : accessibilityHint ?? 'Tap to edit. Long press to select.'}
     accessibilityState={{ checked: selecting ? checked : undefined, selected: checked }}
     aria-checked={selecting ? checked : undefined} aria-selected={checked}

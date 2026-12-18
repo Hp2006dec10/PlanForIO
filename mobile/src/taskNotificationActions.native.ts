@@ -95,13 +95,23 @@ async function flush() {
 }
 
 export function retryTaskCompletions(): Promise<boolean> {
-  flushing ??= flush().finally(() => { flushing = undefined; });
-  return flushing;
+  // Each request gets a pass, including actions queued after an active pass took its snapshot.
+  const next = (flushing ?? Promise.resolve(false)).catch(() => false).then(flush);
+  flushing = next;
+  const clear = () => { if (flushing === next) flushing = undefined; };
+  void next.then(clear, clear);
+  return next;
 }
 
-async function handle(response: Notifications.NotificationResponse) {
+export async function handleNotificationAction(response: Notifications.NotificationResponse) {
   const { request } = response.notification;
-  const key = request.content.data?.planforioReminder;
+  // Android background tasks receive the native payload; live listeners parse dataString for us.
+  const content = request.content as Notifications.NotificationContent & { dataString?: string };
+  let data: unknown = content.data;
+  if (typeof content.dataString === 'string') {
+    try { data = JSON.parse(content.dataString); } catch { return; }
+  }
+  const key = data && typeof data === 'object' && 'planforioReminder' in data ? data.planforioReminder : undefined;
   if (typeof key !== 'string') return;
   if (response.actionIdentifier === completeAction || response.actionIdentifier === skipAction) {
     let values: unknown;
@@ -133,7 +143,11 @@ async function handle(response: Notifications.NotificationResponse) {
 TaskManager.defineTask<Notifications.NotificationTaskPayload>(actionTask, async ({ data, error }) => {
   if (error) return Notifications.BackgroundNotificationTaskResult.Failed;
   if ('actionIdentifier' in data) {
-    try { await handle(data); } catch { return Notifications.BackgroundNotificationTaskResult.Failed; }
+    try { await handleNotificationAction(data); }
+    catch (error) {
+      console.warn('Planforio notification action failed:', error);
+      return Notifications.BackgroundNotificationTaskResult.Failed;
+    }
   }
   return Notifications.BackgroundNotificationTaskResult.NewData;
 });
@@ -141,7 +155,8 @@ TaskManager.defineTask(retryTask, async () => {
   try {
     await retryTaskCompletions();
     return BackgroundTask.BackgroundTaskResult.Success;
-  } catch {
+  } catch (error) {
+    console.warn('Planforio completion retry failed:', error);
     return BackgroundTask.BackgroundTaskResult.Failed;
   }
 });
@@ -152,9 +167,13 @@ export async function registerTaskNotificationActions() {
   await Notifications.setNotificationCategoryAsync(routineCategory, [{ identifier: completeAction, buttonTitle: 'Done', options: { opensAppToForeground: false } }, { identifier: skipAction, buttonTitle: 'Skip', options: { opensAppToForeground: false } }, reschedule]);
   await Notifications.setNotificationCategoryAsync(specialCategory, [{ ...reschedule, buttonTitle: 'Remind later' }]);
   await Notifications.registerTaskAsync(actionTask);
+  const last = Notifications.getLastNotificationResponse();
+  if (last && (last.actionIdentifier === completeAction || last.actionIdentifier === skipAction)) {
+    await handleNotificationAction(last);
+  }
 }
 
 // The listener also covers action taps while the app is already running.
 Notifications.addNotificationResponseReceivedListener(response => {
-  void handle(response).catch(() => {});
+  void handleNotificationAction(response).catch(error => console.warn('Planforio notification action failed:', error));
 });

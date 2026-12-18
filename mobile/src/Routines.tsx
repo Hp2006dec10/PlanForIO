@@ -2,13 +2,16 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Animated, AppState, Platform, Pressable, ScrollView, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Plus, SlidersHorizontal, Undo2 } from 'lucide-react-native';
-import { formatRoutineDate, formatRoutineTime, occurrenceDate, occurrenceKey, occurrenceTime, routineTime24, type RoutineOccurrence, type RoutineSummary, type RoutineView } from '../../lib/routineSchedule';
+import { formatRoutineDate, formatRoutineTime, occurrenceDate, occurrenceKey, occurrenceTime, routineOccurrenceOverrideSchema, routineTime24, type RoutineOccurrence, type RoutineSummary, type RoutineView } from '../../lib/routineSchedule';
 import { api } from './api';
 import { Button, Empty, ErrorMessage, Field, Panel, Select, Sheet, Skeleton, Txt, options, s, useTheme } from './ui';
 import { clearRoutineDelays } from './reminderNotifications';
 import DateField from './DateField';
 import RoutineCalendar from './RoutineCalendar';
 import { SelectableRow, useSelection } from './Selection';
+import { useOptimisticResource } from '../../lib/useOptimisticResource';
+import { applyRoutineAction, applyRoutineReschedule } from '../../lib/routineState';
+import { routineReminderClock } from '../../lib/reminderSchedule';
 
 interface RoutineData { routines: RoutineSummary[]; occurrences: RoutineOccurrence[]; nextCursor: string | null }
 const initialFilters = { search: '', status: 'all', sort: 'time', group: 'none' };
@@ -58,8 +61,9 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged 
   const [iterationError, setIterationError] = useState('');
   const [savingIteration, setSavingIteration] = useState(false);
   const [pages, setPages] = useState<string[]>([]);
-  const [data, setData] = useState<RoutineData | null>(null);
+  const { data, setData, mutate, capture } = useOptimisticResource<RoutineData | null>(null);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [reload, setReload] = useState(0);
   const [filters, setFilters] = useState(initialFilters);
   const [draft, setDraft] = useState<typeof filters | null>(null);
@@ -70,8 +74,15 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged 
   const actionPending = useRef(false);
   const selection = useSelection(async ids => {
     for (const id of ids) await clearRoutineDelays(userId, id);
-    setData(null); setReload(v => v + 1);
-  }, 'Deleting a routine removes its entire schedule and completion history.');
+    setReload(v => v + 1);
+  }, 'Deleting a routine removes its entire schedule and completion history.', items => {
+    const remove = (previous: RoutineData | null, ids: string[]) => previous ? { ...previous,
+      routines: previous.routines.filter(item => !ids.includes(item.id)),
+      occurrences: previous.occurrences.filter(item => !ids.includes(item.routineId)),
+    } : previous;
+    const edit = mutate(previous => remove(previous, items.map(item => item.id)));
+    return { commit: ids => edit.commit(previous => remove(previous, ids)) };
+  });
   const selectionItem = (routine: RoutineSummary) => ({ id: routine.id, name: routine.name, endpoint: '/api/routines/' + routine.id });
   const cursor = pages.at(-1);
   const loadedKey = useRef('');
@@ -81,6 +92,7 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged 
     async function load() {
       if (fetching) return;
       fetching = true;
+      const current = capture();
       try {
         const next = await api<RoutineData>(`/api/routines?view=${view}${view === 'upcoming' || view === 'history' ? '&days=3' : ''}${cursor ? '&cursor=' + cursor : ''}`, 'GET', undefined, controller.signal);
         if (view === 'upcoming' || view === 'history') {
@@ -91,26 +103,31 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged 
           next.occurrences = next.occurrences.filter(row => visible.has(occurrenceDate(row, zones.get(row.routineId)!)));
           next.nextCursor = dates[3] ?? next.nextCursor;
         }
-        if (!controller.signal.aborted) { setData(next); setError(''); }
-      } catch (e) { if (!controller.signal.aborted) setError((e as Error).message); }
+        if (!controller.signal.aborted && current()) { setData(next); setError(''); }
+      } catch (e) { if (!controller.signal.aborted && current()) setError((e as Error).message); }
       finally { fetching = false; }
     }
     // A different view or page must not display the previous response.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    const key = `${view}/${cursor ?? ''}/${revision}/${reload}`;
-    if (loadedKey.current !== key) setData(null);
+    const key = `${userId}/${view}/${cursor ?? ''}`;
+    if (loadedKey.current !== key) { setData(null); setActionError(''); }
     loadedKey.current = key;
     setError(''); void load();
     const timer = setInterval(() => { if (AppState.currentState === 'active') void load(); }, 60_000);
     const listener = AppState.addEventListener('change', state => { if (state === 'active') void load(); });
     return () => { controller.abort(); clearInterval(timer); listener.remove(); };
-  }, [view, cursor, reload, userId, revision, active]);
+  }, [view, cursor, reload, userId, revision, active, capture, setData]);
   async function changeStatus(row: RoutineOccurrence, status: 'completed' | 'skipped' | 'pending') {
     if (actionPending.current) return;
-    actionPending.current = true; setBusy(true); setError('');
-    try { await api('/api/routines/' + row.routineId, 'PATCH', { date: row.date, time: row.time, status }); await clearRoutineDelays(userId, row.routineId, occurrenceKey(row)); setReload(v => v + 1); }
-    catch (e) { setError((e as Error).message); }
-    finally { actionPending.current = false; setBusy(false); }
+    actionPending.current = true; setBusy(true); setActionError('');
+    const edit = mutate(previous => previous ? applyRoutineAction(previous, row, status) : previous);
+    try {
+      await api('/api/routines/' + row.routineId, 'PATCH', { date: row.date, time: row.time, status });
+      edit.commit();
+      await clearRoutineDelays(userId, row.routineId, occurrenceKey(row));
+    }
+    catch (e) { edit.rollback(); setActionError((e as Error).message); }
+    finally { setReload(v => v + 1); actionPending.current = false; setBusy(false); }
   }
   function openIteration(row: RoutineOccurrence, routine: RoutineSummary) {
     setTargetDate(occurrenceDate(row, routine.rule.timeZone));
@@ -120,14 +137,22 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged 
   }
   async function saveIteration() {
     if (!iteration || savingIteration) return;
+    if (!routineOccurrenceOverrideSchema.safeParse({ date: iteration.row.date, time: iteration.row.time, targetDate, targetTime }).success) {
+      setIterationError('Choose a valid date and time.'); return;
+    }
     setSavingIteration(true); setIterationError('');
+    const saved = iteration;
+    const at = routineReminderClock(saved.routine.rule.timeZone)(targetDate, targetTime).toISOString();
+    const edit = mutate(previous => previous ? applyRoutineReschedule(previous, saved.row, at) : previous);
+    setIteration(null);
     try {
-      const { row } = iteration;
+      const { row } = saved;
       await api('/api/routines/' + row.routineId, 'POST', { date: row.date, time: row.time, targetDate, targetTime });
+      edit.commit();
       await clearRoutineDelays(userId, row.routineId, occurrenceKey(row));
-      setIteration(null); setReload(value => value + 1); onChanged();
-    } catch (error) { setIterationError((error as Error).message); }
-    finally { setSavingIteration(false); }
+      onChanged();
+    } catch (error) { edit.rollback(); setIteration(saved); setIterationError((error as Error).message); }
+    finally { setReload(value => value + 1); setSavingIteration(false); }
   }
   const timeDate = new Date();
   timeDate.setHours(Number(targetTime.slice(0, 2)), Number(targetTime.slice(3, 5)), 0, 0);
@@ -173,7 +198,7 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged 
           </View></Pressable>}
         <View style={[s.flex, { paddingTop: 6, gap: 4 }]}>
           <Txt medium style={row.status === 'completed' ? { color: colors.secondary, textDecorationLine: 'line-through' } : undefined}>{routine.name}</Txt>
-          <Txt mono size={12} muted>{occurrenceTime(row, routine.rule.timeZone)}{row.rescheduledAt ? ' · Rescheduled' : ''}{row.status !== 'pending' ? ' · ' + row.status : ''}</Txt>
+          <Txt mono size={12} muted>{occurrenceTime(row, routine.rule.timeZone)}{row.rescheduledAt && row.status !== 'completed' ? ' · rescheduled' : ''}{row.status !== 'pending' ? ' · ' + row.status : ''}</Txt>
         </View>
       </View></SelectableRow></View>;
   }
@@ -188,7 +213,7 @@ function RoutinePage({ userId, revision, view, active, onEditRoutine, onChanged 
   }
   return <View style={s.flex}><ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
     <View style={{ alignSelf: 'flex-start' }}><Button icon={SlidersHorizontal} onPress={() => setDraft(filters)}>Search & filters</Button></View>
-    <ErrorMessage message={error} retry={() => setReload(v => v + 1)} />
+    <ErrorMessage message={actionError || error} retry={() => { setActionError(''); setReload(v => v + 1); }} />
     {!data && !error && <Skeleton />}
     {data && (view === 'schedules' ? summaries.length === 0 : rows.length === 0) && <Empty title={!data.routines.length ? 'No routines yet' : view === 'today' ? 'No routines scheduled today' : view === 'history' ? 'No routine history yet' : 'No matching routines on this page'} description={!data.routines.length ? 'Add a routine to see each scheduled occurrence here.' : 'Open Schedules to view and edit your repeat rules.'} />}
     {view === 'schedules' && sortedSummaries.length > 0 && (filters.group === 'none'

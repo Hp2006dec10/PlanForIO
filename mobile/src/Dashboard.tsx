@@ -6,7 +6,8 @@ import type { RoutineSummary, RoutineDetails } from '../../lib/routineSchedule';
 import { AppState, FlatList, Linking, Pressable, RefreshControl, ScrollView, View, useWindowDimensions, Platform } from 'react-native';
 import { ArrowDown, ArrowUp, Bell, CalendarDays, Check, ChevronRight, Clock, Ellipsis, Flag, Folder, LogOut, Menu, Pencil, Plus, Repeat, Search, SlidersHorizontal, Trash2, X } from 'lucide-react-native';
 import type { Anniversary, CollectionSummary, Task, TaskPage, UserInfo } from '../../app/dashboard/types';
-import { applyTaskCountChange, emptyTaskCounts, useTaskPages } from '../../lib/useTaskPages';
+import { applyTaskCountChange, createTaskDraft, emptyTaskCounts, useTaskPages } from '../../lib/useTaskPages';
+import { useOptimisticResource } from '../../lib/useOptimisticResource';
 import { reminderLimit } from '../../lib/reminderSchedule';
 import { api } from './api';
 import { Brand, Button, Empty, ErrorMessage, Field, IconButton, Panel, Pattern, Select, Sheet, Skeleton, ThemeToggle, Txt, options, s, useTheme } from './ui';
@@ -16,7 +17,7 @@ import { normalizeCollection, type CollectionResponse, type MobileCollection } f
 import Routines from './Routines';
 import { SelectableRow, useSelection, type SelectionItem } from './Selection';
 import Reschedule, { type ScheduleTarget } from './Reschedule';
-import { rescheduleAction } from './taskNotificationActions';
+import { completeAction, handleNotificationAction, rescheduleAction, skipAction } from './taskNotificationActions';
 import { clearRoutineDelays, migrateRoutineDelays, useReminderNotifications } from './reminderNotifications';
 
 type Screens = { Workspace: undefined; EntityEditor: undefined; RoutineEditor: undefined };
@@ -24,13 +25,20 @@ const Stack = createNativeStackNavigator<Screens>();
 
 const requestTaskPage = (path: string, signal: AbortSignal) => api<TaskPage>(path, 'GET', undefined, signal);
 
+function applyLocalTask(lists: MobileCollection[], before?: Task, after?: Task) {
+  return applyTaskCountChange(lists, before, after).map(list => !list.tasks ? list : {
+    ...list, tasks: [...list.tasks.filter(task => task.id !== before?.id && task.id !== after?.id),
+      ...(after?.listId === list.id ? [after] : [])],
+  });
+}
+
 export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignOut: () => Promise<void> }) {
   const { colors, dark } = useTheme();
   const navigation = useNavigationContainerRef<Screens>();
   const [routineEditor, setRoutineEditor] = useState<{ routine: RoutineSummary | null } | null>(null);
   const { width } = useWindowDimensions();
   const [showNotifications, setShowNotifications] = useState(false);
-  const [lists, setLists] = useState<MobileCollection[]>([]);
+  const { data: lists, setData: setLists, mutate: mutateLists, capture: captureLists } = useOptimisticResource<MobileCollection[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -43,6 +51,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [draft, setDraft] = useState<Filters | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingEntities, setPendingEntities] = useState(new Set<string>());
   const [now, setNow] = useState(() => Date.now());
   const pending = useRef(false);
   const [collectionMenu, setCollectionMenu] = useState<CollectionSummary | null>(null);
@@ -59,14 +68,15 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   const dates = active?.type === 'anniversary';
   const routine = active?.type === 'routine';
   const legacyTasks = active?.tasks;
-  const taskPages = useTaskPages(dates || routine || legacyTasks ? undefined : active?.id, filters, requestTaskPage);
+  const taskPages = useTaskPages(dates || routine || legacyTasks || active?.id.startsWith('local-') ? undefined : active?.id, filters, requestTaskPage);
   const filteredLegacyTasks = useMemo(() => legacyTasks && filterTasks(legacyTasks, filters), [legacyTasks, filters]);
   const visibleTasks = filteredLegacyTasks ?? taskPages.tasks;
   const refreshTasks = taskPages.refresh;
   const load = useCallback(async () => {
+    const current = captureLists();
     const result = await api<{ lists: CollectionResponse[] }>('/api/lists?summary=1');
-    setLists(result.lists.map(normalizeCollection));
-  }, []);
+    if (current()) setLists(result.lists.map(normalizeCollection));
+  }, [captureLists, setLists]);
   const onNotificationTaskCompleted = useCallback(() => {
     refreshTasks();
     setRoutineReload(value => value + 1);
@@ -110,6 +120,9 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
           await native.dismissNotificationAsync(response.notification.request.identifier);
           setNotificationTarget(typeof target === 'string' ? target : 'regular');
         }
+        else if (action === completeAction || action === skipAction) {
+          await handleNotificationAction(response);
+        }
         await native.clearLastNotificationResponseAsync();
       };
       const receive = (response: import('expo-notifications').NotificationResponse) => { void handle(response).catch(e => setError(e.message)); };
@@ -136,11 +149,25 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
     if (editor?.item && ids.includes(editor.item.id)) closeEditor();
     if (!dates) refreshTasks();
     await load();
+  }, '', items => {
+    const removed = visibleTasks.filter(task => items.some(item => item.id === task.id));
+    const taskEdits = removed.map(task => ({ task, edit: taskPages.optimisticTask(task) }));
+    const remove = (previous: MobileCollection[], ids: string[]) => dates
+      ? previous.map(list => ({ ...list, anniversaries: list.anniversaries?.filter(item => !ids.includes(item.id)) }))
+      : removed.filter(task => ids.includes(task.id)).reduce((lists, task) => applyLocalTask(lists, task), previous);
+    const edit = mutateLists(previous => remove(previous, items.map(item => item.id)));
+    return { commit: ids => {
+      taskEdits.forEach(({ task, edit }) => ids.includes(task.id) ? edit.commit() : edit.rollback());
+      edit.commit(previous => remove(previous, ids));
+    } };
   });
   const collections = useSelection(async ids => {
     if (editor?.kind === 'collection' && editor.item && ids.includes(editor.item.id)) setEditor(null);
     await load();
-  }, 'All tasks in these collections will also be deleted.');
+  }, 'All tasks in these collections will also be deleted.', items => {
+    const edit = mutateLists(previous => previous.filter(list => !items.some(item => item.id === list.id)));
+    return { commit: ids => edit.commit(previous => previous.filter(list => !ids.includes(list.id))) };
+  });
   const entryItem = (item: Task | Anniversary): SelectionItem => ({ id: item.id, name: item.name, endpoint: '/api/' + (dates ? 'anniversaries' : 'tasks') + '/' + item.id });
   const collectionItem = (list: { id: string; name: string }): SelectionItem => ({ id: list.id, name: list.name, endpoint: '/api/lists/' + list.id });
   function closeEditor() {
@@ -196,34 +223,66 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
   }, [refreshActive]);
 
   async function toggleTask(task: Task) {
-    if (pending.current) return;
+    if (pending.current || taskPages.pendingTaskIds.has(task.id)) return;
     pending.current = true; setBusy(true); setError('');
+    const draft = { ...task, status: task.status === 'completed' ? 'pending' : 'completed' };
+    const taskEdit = taskPages.optimisticTask(task, draft);
+    const countEdit = mutateLists(previous => applyLocalTask(previous, task, draft));
     try {
       const { task: updated } = await api<{ task: Task }>('/api/tasks/' + task.id, 'PUT', {
-        status: task.status === 'completed' ? 'pending' : 'completed',
+        status: draft.status,
       });
-      if (legacyTasks) await refresh();
-      else {
-        setLists(previous => applyTaskCountChange(previous, task, updated));
-        taskPages.updateTask(task, updated);
-      }
+      taskEdit.commit(updated);
+      countEdit.commit(previous => applyLocalTask(previous, task, updated));
     }
-    catch (e) { setError((e as Error).message); }
+    catch (e) { taskEdit.rollback(); countEdit.rollback(); setError((e as Error).message); }
     finally { pending.current = false; setBusy(false); }
   }
   async function saveEntity(body: Record<string, unknown>) {
     if (!editor) return;
-    const route = editor.kind === 'collection' ? 'lists' : editor.kind === 'anniversary' ? 'anniversaries' : 'tasks';
-    const result = await api<{ list?: CollectionResponse; task?: Task }>(`/api/${route}${editor.item ? '/' + editor.item.id : ''}`, editor.item ? 'PUT' : 'POST',
-      { ...body, ...(editor.kind === 'collection' ? {} : { listId: active?.id }) });
-    if (result.list) setSelected(result.list.id);
+    setError('');
+    if (editor.kind === 'task') {
+      const saved = editor;
+      const before = saved.item;
+      const draft = createTaskDraft(user.id, active!.id, body as Partial<Task>, before);
+      const taskEdit = taskPages.optimisticTask(before, draft);
+      const countEdit = mutateLists(previous => applyLocalTask(previous, before, draft));
+      closeEditor();
+      try {
+        const result = await api<{ task: Task }>('/api/tasks' + (before ? '/' + before.id : ''), before ? 'PUT' : 'POST', { ...body, listId: draft.listId });
+        taskEdit.commit(result.task);
+        countEdit.commit(previous => applyLocalTask(previous, before, result.task));
+        taskPages.refresh();
+      } catch (error) {
+        taskEdit.rollback(); countEdit.rollback();
+        setError((error as Error).message);
+      }
+      return;
+    }
+    const saved = editor;
+    const now = new Date().toISOString();
+    const id = saved.item?.id ?? `local-${Date.now()}`;
+    const draftList: MobileCollection = { id, name: String(body.name), userId: user.id, type: 'regular',
+      createdAt: now, updatedAt: now, taskCounts: emptyTaskCounts };
+    const draftDate = { id, userId: user.id, listId: active?.id ?? '', createdAt: now, updatedAt: now,
+      ...saved.item, ...body } as Anniversary;
+    const replaceList = (previous: MobileCollection[], after: MobileCollection) => saved.item
+      ? previous.map(list => list.id === id ? { ...list, name: after.name } : list) : [...previous, after];
+    const replaceDate = (previous: MobileCollection[], after: Anniversary) => previous.map(list => list.id === draftDate.listId
+      ? { ...list, anniversaries: [after, ...(list.anniversaries ?? []).filter(item => item.id !== id && item.id !== after.id)] } : list);
+    const edit = mutateLists(previous => saved.kind === 'collection' ? replaceList(previous, draftList) : replaceDate(previous, draftDate));
+    const entityKey = `${saved.kind}/${id}`;
+    setPendingEntities(previous => new Set(previous).add(entityKey));
     closeEditor();
-    if (editor.kind === 'task' && result.task && !legacyTasks) {
-      setLists(previous => applyTaskCountChange(previous, editor.item, result.task));
-      taskPages.saveTask(result.task, editor.item);
-    } else await refresh();
+    try {
+      const result = await api<{ list?: CollectionResponse; anniversary?: Anniversary }>(`/api/${saved.kind === 'collection' ? 'lists' : 'anniversaries'}${saved.item ? '/' + id : ''}`, saved.item ? 'PUT' : 'POST',
+        { ...body, ...(saved.kind === 'collection' ? {} : { listId: draftDate.listId }) });
+      edit.commit(previous => result.list ? replaceList(previous, normalizeCollection(result.list)) : replaceDate(previous, result.anniversary!));
+      if (result.list) setSelected(result.list.id);
+    } catch (error) { edit.rollback(); setError((error as Error).message); }
+    finally { setPendingEntities(previous => new Set([...previous].filter(key => key !== entityKey))); }
   }
-  function chooseList(id: string) { entries.clear(); collections.clear(); setSelected(id); setFilters(defaultFilters); setDrawer(false); }
+  function chooseList(id: string) { if (id.startsWith('local-')) return; entries.clear(); collections.clear(); setSelected(id); setFilters(defaultFilters); setDrawer(false); }
   function newItem() { openEditor({ kind: dates ? 'anniversary' : 'task' }); }
 
   const sidebar = <View style={[s.flex, { backgroundColor: colors.card }]}>
@@ -236,7 +295,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
         const selected = active?.id === list.id;
         return <View key={list.id} style={[s.row, { gap: 0, borderLeftWidth: 2, borderLeftColor: selected ? colors.accent : 'transparent',
           backgroundColor: selected ? (colors.accent.replace('hsl(', 'hsla(').replace(')', ',0.1)')) : 'transparent', borderRadius: 4 }]}>
-          <Pressable accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={list.name}
+          <Pressable disabled={pendingEntities.has(`collection/${list.id}`)} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={list.name}
             aria-pressed={collections.items.length && list.type === 'regular' ? collections.items.some(item => item.id === list.id) : undefined}
             accessibilityHint={list.type === 'regular' ? 'Tap to open. Long press to select collections.' : 'Tap to open'}
             accessibilityActions={list.type === 'regular' ? [{ name: 'select', label: 'Select collection' }, { name: 'edit', label: 'Rename collection' }] : undefined}
@@ -250,7 +309,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
             <Icon size={16} color={selected ? colors.accent : colors.secondary} /><Txt numberOfLines={1} muted={!selected} style={s.flex}>{list.name}</Txt>
             {list.type !== 'routine' && <Txt muted mono size={12}>{list.type === 'anniversary' ? list.anniversaries?.length ?? 0 : list.taskCounts.pending}</Txt>}
           </Pressable>
-          {list.type === 'regular' && !collections.items.length ? <IconButton icon={Ellipsis} label={`Options for ${list.name}`} onPress={() => { setDrawer(false); setCollectionMenu(list); }} /> : <View style={{ width: 12 }} />}
+          {list.type === 'regular' && !collections.items.length ? <IconButton disabled={pendingEntities.has(`collection/${list.id}`)} icon={Ellipsis} label={`Options for ${list.name}`} onPress={() => { setDrawer(false); setCollectionMenu(list); }} /> : <View style={{ width: 12 }} />}
         </View>;
       })}
     </ScrollView>
@@ -302,8 +361,8 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
       borderBottomLeftRadius: last ? 6 : 0, borderBottomRightRadius: last ? 6 : 0,
       borderTopWidth: first ? 1 : 0,
     }}>
-      <SelectableRow item={entryItem(task)} selection={entries} onEdit={() => openEditor({ kind: 'task', item: task })}><View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, paddingVertical: 12, borderColor: colors.border }}>
-        {!entries.items.length && <Pressable accessibilityRole="checkbox" accessibilityLabel={`Mark ${task.name} ${task.status === 'completed' ? 'incomplete' : 'complete'}`} accessibilityState={{ checked: task.status === 'completed', disabled: busy }} disabled={busy}
+      <SelectableRow disabled={taskPages.pendingTaskIds.has(task.id)} item={entryItem(task)} selection={entries} onEdit={() => openEditor({ kind: 'task', item: task })}><View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, paddingVertical: 12, borderColor: colors.border }}>
+        {!entries.items.length && <Pressable accessibilityRole="checkbox" accessibilityLabel={`Mark ${task.name} ${task.status === 'completed' ? 'incomplete' : 'complete'}`} accessibilityState={{ checked: task.status === 'completed', disabled: busy || taskPages.pendingTaskIds.has(task.id) }} disabled={busy || taskPages.pendingTaskIds.has(task.id)}
           onPress={event => { event.stopPropagation(); void toggleTask(task); }} style={s.iconButton}>
           <View style={{ width: 18, height: 18, borderWidth: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center', borderColor: task.status === 'pending' ? colors.secondary : colors.accent, backgroundColor: task.status === 'completed' ? colors.accent : 'transparent' }}>
             {task.status === 'completed' && <Check size={14} color={colors.background} />}{task.status === 'in_progress' && <Clock size={12} color={colors.accent} />}
@@ -340,7 +399,7 @@ export default function Dashboard({ user, onSignOut }: { user: UserInfo; onSignO
       {routine ? <Routines userId={user.id} revision={routineReload} onEditRoutine={openRoutineEditor} onChanged={refreshReminders} /> : dates ? (
         <ScrollView style={s.flex} refreshControl={refreshControl} contentContainerStyle={contentStyle}>
           {collectionHeader}
-          {visibleDates.length ? <Panel>{visibleDates.map((date, i) => <SelectableRow key={date.id} item={entryItem(date)} selection={entries} onEdit={() => openEditor({ kind: 'anniversary', item: date })}><View style={[s.row, { alignItems: 'flex-start', padding: 12, gap: 12, borderTopWidth: i ? 1 : 0, borderColor: colors.border }]}>
+          {visibleDates.length ? <Panel>{visibleDates.map((date, i) => <SelectableRow disabled={pendingEntities.has(`anniversary/${date.id}`)} key={date.id} item={entryItem(date)} selection={entries} onEdit={() => openEditor({ kind: 'anniversary', item: date })}><View style={[s.row, { alignItems: 'flex-start', padding: 12, gap: 12, borderTopWidth: i ? 1 : 0, borderColor: colors.border }]}>
                 <View style={{ width: 44, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 6, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.muted }}>
                   <Txt mono muted size={12}>{new Date(date.date).toLocaleDateString('en-US', { month: 'short' }).toUpperCase()}</Txt><Txt mono size={16}>{new Date(date.date).getDate()}</Txt>
                 </View><View style={[s.flex, { gap: 4, paddingTop: 2 }]}><Txt medium>{date.name}</Txt>{date.description && <Txt muted>{date.description}</Txt>}
