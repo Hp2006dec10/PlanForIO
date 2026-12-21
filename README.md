@@ -202,6 +202,8 @@ Command meanings:
 
 The resulting file is `mobile/android/app/build/outputs/apk/release/app-release.apk`.
 
+Android Done/Skip actions are saved to a native on-device queue before the notification is dismissed. JavaScript imports them into its durable completion queue and retries backend synchronization in the background. The native source patches run automatically during dependency installation and Gradle configuration; the notification config plugin preserves the hook when regenerating Android with Expo prebuild.
+
 ### 3. Install and open the APK
 
 Run these from `mobile/android`, with the phone connected and USB debugging enabled:
@@ -246,6 +248,7 @@ Additional checks from the repository root:
 
 ```powershell
 node mobile/tests/notification-dismissal.cjs
+node mobile/tests/native-notification-queue.cjs
 node mobile/tests/calendarSwipe.cjs
 npm --prefix mobile test
 ```

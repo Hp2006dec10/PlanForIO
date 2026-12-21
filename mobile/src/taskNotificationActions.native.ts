@@ -5,6 +5,7 @@ import * as SQLite from 'expo-sqlite';
 import * as SecureStore from 'expo-secure-store';
 import { z } from 'zod';
 import { api, ApiError, restoreSession } from './api';
+import { acknowledgeNativeNotificationActions, readNativeNotificationActions } from './nativeNotificationQueue';
 
 export const taskCategory = 'planforio-task-background';
 export const completeAction = 'mark-complete';
@@ -56,6 +57,19 @@ async function cancelScheduledItem(userId: string, kind: 'task' | 'routine', id:
 }
 
 async function flush() {
+  // Native storage survives a process death between the tap, JavaScript startup, and SQLite import.
+  const nativeActions = await readNativeNotificationActions();
+  const imported: string[] = [];
+  for (const action of nativeActions) {
+    if (persistAction(action.notificationId, action.actionIdentifier, action.reminderKey)) imported.push(action.id);
+    else console.warn('Planforio retained an unrecognized native notification action for recovery.');
+  }
+  // Do not remove native entries until their SQLite INSERT has succeeded.
+  try { await acknowledgeNativeNotificationActions(imported); }
+  catch (error) {
+    // SQLite is already durable. A failed native cleanup must not delay backend synchronization.
+    console.warn('Planforio native action cleanup will retry:', error);
+  }
   if (!db().getFirstSync('SELECT 1 FROM completions WHERE state = ?', 'pending')
     && !db().getFirstSync('SELECT 1 FROM routine_actions WHERE state = ?', 'pending')) return false;
   if (!await restoreSession()) return false;
@@ -103,6 +117,27 @@ export function retryTaskCompletions(): Promise<boolean> {
   return next;
 }
 
+function persistAction(notificationId: string, action: string, key: string) {
+  if (action === completeAction || action === skipAction) {
+    let values: unknown;
+    try { values = JSON.parse(key); } catch { return; }
+    if (Array.isArray(values) && values.length === 5 && values[1] === 'routine' && values.every(value => typeof value === 'string')) {
+      const [routineId, date, time] = values[2].split('/');
+      if (!routineId || !/^\d{4}-\d{2}-\d{2}$/.test(date) || time === undefined) return;
+      db().runSync('INSERT OR IGNORE INTO routine_actions (response_id, user_id, routine_id, date, time, status) VALUES (?, ?, ?, ?, ?, ?)',
+        notificationId, values[0], routineId, date, time, action === skipAction ? 'skipped' : 'completed');
+      return { userId: values[0] as string, kind: 'routine' as const, id: values[2] as string };
+    }
+  }
+  if (action !== completeAction) return;
+  let parsed: ReturnType<typeof actionKey.safeParse>;
+  try { parsed = actionKey.safeParse(JSON.parse(key)); } catch { return; }
+  if (!parsed.success) return;
+  db().runSync('INSERT OR IGNORE INTO completions (response_id, user_id, task_id, notification_id) VALUES (?, ?, ?, ?)',
+    notificationId, parsed.data[0], parsed.data[2], notificationId);
+  return { userId: parsed.data[0], kind: 'task' as const, id: parsed.data[2] };
+}
+
 export async function handleNotificationAction(response: Notifications.NotificationResponse) {
   const { request } = response.notification;
   // Android background tasks receive the native payload; live listeners parse dataString for us.
@@ -113,41 +148,23 @@ export async function handleNotificationAction(response: Notifications.Notificat
   }
   const key = data && typeof data === 'object' && 'planforioReminder' in data ? data.planforioReminder : undefined;
   if (typeof key !== 'string') return;
-  if (response.actionIdentifier === completeAction || response.actionIdentifier === skipAction) {
-    let values: unknown;
-    try { values = JSON.parse(key); } catch { return; }
-    if (Array.isArray(values) && values.length === 5 && values[1] === 'routine' && values.every(value => typeof value === 'string')) {
-      const [routineId, date, time] = values[2].split('/');
-      if (!routineId || !/^\d{4}-\d{2}-\d{2}$/.test(date) || time === undefined) return;
-      db().runSync('INSERT OR IGNORE INTO routine_actions (response_id, user_id, routine_id, date, time, status) VALUES (?, ?, ?, ?, ?, ?)',
-        request.identifier, values[0], routineId, date, time, response.actionIdentifier === skipAction ? 'skipped' : 'completed');
-      await Notifications.dismissNotificationAsync(request.identifier);
-      await cancelScheduledItem(values[0], 'routine', values[2]);
-      try { await BackgroundTask.registerTaskAsync(retryTask, { minimumInterval: 15 }); }
-      finally { await retryTaskCompletions(); }
-      return;
-    }
-  }
-  if (response.actionIdentifier !== completeAction) return;
-  let parsed: ReturnType<typeof actionKey.safeParse>;
-  try { parsed = actionKey.safeParse(JSON.parse(key)); } catch { return; }
-  if (!parsed.success) return;
-  db().runSync('INSERT OR IGNORE INTO completions (response_id, user_id, task_id, notification_id) VALUES (?, ?, ?, ?)',
-    request.identifier, parsed.data[0], parsed.data[2], request.identifier);
+  const saved = persistAction(request.identifier, response.actionIdentifier, key);
+  if (!saved) return;
   await Notifications.dismissNotificationAsync(request.identifier);
-  await cancelScheduledItem(parsed.data[0], 'task', parsed.data[2]);
+  await cancelScheduledItem(saved.userId, saved.kind, saved.id);
   try { await BackgroundTask.registerTaskAsync(retryTask, { minimumInterval: 15 }); }
   finally { await retryTaskCompletions(); }
 }
 
 TaskManager.defineTask<Notifications.NotificationTaskPayload>(actionTask, async ({ data, error }) => {
   if (error) return Notifications.BackgroundNotificationTaskResult.Failed;
-  if ('actionIdentifier' in data) {
-    try { await handleNotificationAction(data); }
-    catch (error) {
-      console.warn('Planforio notification action failed:', error);
-      return Notifications.BackgroundNotificationTaskResult.Failed;
-    }
+  try {
+    if ('actionIdentifier' in data) await handleNotificationAction(data);
+    // The native queue also recovers a tap if Expo's event payload could not be parsed above.
+    await retryTaskCompletions();
+  } catch (error) {
+    console.warn('Planforio notification action failed:', error);
+    return Notifications.BackgroundNotificationTaskResult.Failed;
   }
   return Notifications.BackgroundNotificationTaskResult.NewData;
 });
@@ -167,10 +184,14 @@ export async function registerTaskNotificationActions() {
   await Notifications.setNotificationCategoryAsync(routineCategory, [{ identifier: completeAction, buttonTitle: 'Done', options: { opensAppToForeground: false } }, { identifier: skipAction, buttonTitle: 'Skip', options: { opensAppToForeground: false } }, reschedule]);
   await Notifications.setNotificationCategoryAsync(specialCategory, [{ ...reschedule, buttonTitle: 'Remind later' }]);
   await Notifications.registerTaskAsync(actionTask);
+  // A retry must already be scheduled if a future tap cannot start JavaScript at all.
+  try { await BackgroundTask.registerTaskAsync(retryTask, { minimumInterval: 15 }); }
+  catch (error) { console.warn('Planforio could not register notification action retries:', error); }
   const last = Notifications.getLastNotificationResponse();
-  if (last && (last.actionIdentifier === completeAction || last.actionIdentifier === skipAction)) {
-    await handleNotificationAction(last);
-  }
+  try {
+    if (last && (last.actionIdentifier === completeAction || last.actionIdentifier === skipAction)) await handleNotificationAction(last);
+    else await retryTaskCompletions();
+  } catch (error) { console.warn('Planforio saved notification actions will retry:', error); }
 }
 
 // The listener also covers action taps while the app is already running.

@@ -15,6 +15,6 @@ const config: ExpoConfig = {
     },
   },
   web: { favicon: './assets/brand.png' },
-  plugins: ['./plugins/with-room-constructors.cjs', 'expo-secure-store', 'expo-font', '@react-native-community/datetimepicker', 'expo-notifications', 'expo-background-task'],
+  plugins: ['./plugins/with-room-constructors.cjs', './plugins/with-notification-actions.cjs', 'expo-secure-store', 'expo-font', '@react-native-community/datetimepicker', 'expo-notifications', 'expo-background-task'],
 };
 export default config;

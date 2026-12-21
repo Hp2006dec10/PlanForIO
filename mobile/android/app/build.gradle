@@ -4,6 +4,14 @@ apply plugin: "com.facebook.react"
 
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 
+// Apply maintained notification sources before any native compile tasks run, including direct Gradle builds.
+def notificationPatch = new ProcessBuilder("node", new File(projectRoot, "scripts/patch-notification-dismissal.cjs").absolutePath)
+    .directory(rootDir).redirectErrorStream(true).start()
+def notificationPatchOutput = notificationPatch.inputStream.getText("UTF-8")
+if (notificationPatch.waitFor() != 0) {
+    throw new GradleException("Could not apply Planforio notification patches:\n" + notificationPatchOutput)
+}
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
